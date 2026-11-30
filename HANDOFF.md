@@ -312,6 +312,12 @@ tag and Users 0; live chunks carry debug IDs, so source maps upload). Upstash: o
 2. `POST /api/notifications/retention` (dry run) was open to any company owner and listed other
    companies' names (proven live with a fresh account). Now platform admins only; test guard in
    `tests/env-vars.test.ts`.
+3. Rate limits never used Upstash: the pipeline reply `[{result:n},…]` was parsed as `[[_, n]]`,
+   threw every time and fell back to per-instance memory; all limiters also shared one key per
+   user. Fixed `91517d5` (keys `rl:<name>:<id>`; config-check now pings Upstash and reports
+   `rate_limits`). Live 2026-11-30 after deploy: 70 sequential requests → blocked at 61 (limiter
+   works), 80 concurrent → all 200, so Upstash is still not in effect in Production (owner to
+   read `rate_limits` in config-check).
 Cron evidence from the database: the trial job wrote welcome timestamps on 2026-11-27 02:22
 UTC; retention acted 10-17 / 10-25 / 10-27. Owner to confirm all five in Vercel → Cron Jobs.
 
