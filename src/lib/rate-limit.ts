@@ -1,20 +1,24 @@
 /**
- * Sliding-window rate limiter with Upstash Redis backend.
+ * Fixed-window rate limiter with an Upstash Redis backend.
  *
- * When UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN are set, uses
- * Upstash Redis for distributed rate limiting (works correctly across all
- * Vercel serverless instances).
+ * When UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN are set, counts live in
+ * Upstash Redis, so the limit holds across every Vercel server instance.
+ * Without them (or if Upstash errors) each instance counts on its own, which on
+ * Vercel does little; /api/admin/config-check reports which one is in use.
  *
- * Falls back to an in-process store for local dev / single-instance deployments.
+ * Every limiter has its own name, so its counter is its own. They used to share
+ * one key per user: ten Help-chat messages used up the invite limit, and the
+ * counter's expiry came from whichever limiter touched it first.
  *
  * Usage:
- *   const limit = rateLimit({ windowMs: 60_000, max: 30 })
- *   const { ok, remaining } = await limit(identifier)
- *   if (!ok) return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+ *   const limit = rateLimit({ name: 'thing', windowMs: 60_000, max: 30 })
+ *   const { ok } = await limit(identifier)
  */
 
 interface RateLimitOptions {
-  /** Rolling window size in ms (default 60 000 = 1 minute) */
+  /** Unique per limiter; part of the counter key. */
+  name: string
+  /** Window size in ms (default 60 000 = 1 minute) */
   windowMs?: number
   /** Max requests per window per identifier (default 30) */
   max?: number
@@ -26,40 +30,35 @@ interface RateLimitResult {
   resetAt:   number
 }
 
+export function rateLimitKey(name: string, identifier: string): string {
+  return `rl:${name}:${identifier}`
+}
+
 // ── Upstash Redis backend ─────────────────────────────────────────────────────
 
-async function redisCheck(
-  identifier: string,
-  windowMs: number,
-  max: number
-): Promise<RateLimitResult> {
+async function redisCheck(key: string, windowMs: number, max: number): Promise<RateLimitResult> {
   const url   = process.env.UPSTASH_REDIS_REST_URL!
   const token = process.env.UPSTASH_REDIS_REST_TOKEN!
-  const key   = `rl:${identifier}`
   const now   = Date.now()
-  const win   = Math.floor(windowMs / 1000) // Redis TTL in seconds
+  const win   = Math.max(1, Math.floor(windowMs / 1000)) // Redis TTL in seconds
 
-  // MULTI-EXEC pipeline: INCR + EXPIRE in one round trip
-  const res = await fetch(`${url}/pipeline`, {
+  // INCR + EXPIRE in one round trip; NX sets the TTL only when the key is new.
+  const res = await fetch(`${url.replace(/\/$/, '')}/pipeline`, {
     method:  'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify([
       ['INCR', key],
-      ['EXPIRE', key, win, 'NX'], // only set TTL on first request
+      ['EXPIRE', key, win, 'NX'],
     ]),
   })
-
   if (!res.ok) throw new Error(`Upstash error ${res.status}`)
 
-  const [[, count]] = await res.json() as [[string, number]]
-  const ok        = count <= max
-  const remaining = Math.max(0, max - count)
-  const resetAt   = now + windowMs
-
-  return { ok, remaining, resetAt }
+  const out = await res.json() as { result?: number; error?: string }[]
+  if (!Array.isArray(out) || out[0]?.error || typeof out[0]?.result !== 'number') {
+    throw new Error(`Upstash bad reply ${JSON.stringify(out).slice(0, 120)}`)
+  }
+  const count = out[0].result
+  return { ok: count <= max, remaining: Math.max(0, max - count), resetAt: now + windowMs }
 }
 
 // ── In-memory fallback ────────────────────────────────────────────────────────
@@ -70,23 +69,18 @@ if (typeof globalThis !== 'undefined' && typeof setInterval !== 'undefined') {
   setInterval(() => {
     const now = Date.now()
     store.forEach((timestamps, key) => {
-      if (timestamps.length === 0 || now - timestamps[timestamps.length - 1] > 300_000) {
+      if (timestamps.length === 0 || now - timestamps[timestamps.length - 1] > 30 * 60_000) {
         store.delete(key)
       }
     })
   }, 5 * 60_000)
 }
 
-function memoryCheck(
-  identifier: string,
-  windowMs: number,
-  max: number
-): RateLimitResult {
+function memoryCheck(key: string, windowMs: number, max: number): RateLimitResult {
   const now  = Date.now()
-  const hits = (store.get(identifier) ?? []).filter(t => now - t < windowMs)
+  const hits = (store.get(key) ?? []).filter(t => now - t < windowMs)
   hits.push(now)
-  store.set(identifier, hits)
-
+  store.set(key, hits)
   return {
     ok:        hits.length <= max,
     remaining: Math.max(0, max - hits.length),
@@ -99,33 +93,54 @@ function memoryCheck(
 const isRedisConfigured = () =>
   !!(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN)
 
-export function rateLimit(options: RateLimitOptions = {}) {
+export function rateLimit(options: RateLimitOptions) {
   const windowMs = options.windowMs ?? 60_000
   const max      = options.max      ?? 30
 
   return async function check(identifier: string): Promise<RateLimitResult> {
+    const key = rateLimitKey(options.name, identifier)
     if (isRedisConfigured()) {
       try {
-        return await redisCheck(identifier, windowMs, max)
+        return await redisCheck(key, windowMs, max)
       } catch (e) {
         console.warn('[rate-limit] Upstash error, falling back to memory:', e)
       }
     }
-    return memoryCheck(identifier, windowMs, max)
+    return memoryCheck(key, windowMs, max)
   }
 }
 
-/** Strict limiter for expensive/mutating endpoints (20 req/min) */
-export const importLimiter = rateLimit({ windowMs: 60_000, max: 20 })
+/**
+ * Whether limits are shared across servers right now. Pings Upstash; never
+ * returns the URL or token.
+ */
+export async function rateLimitBackend(): Promise<'upstash' | 'memory (Upstash not configured)' | string> {
+  if (!isRedisConfigured()) return 'memory (Upstash not configured)'
+  try {
+    const url = process.env.UPSTASH_REDIS_REST_URL!.replace(/\/$/, '')
+    const res = await fetch(`${url}/ping`, {
+      headers: { Authorization: `Bearer ${process.env.UPSTASH_REDIS_REST_TOKEN}` },
+      cache: 'no-store',
+    })
+    const body = await res.json().catch(() => ({})) as { result?: string; error?: string }
+    if (res.ok && body.result === 'PONG') return 'upstash'
+    return `memory (Upstash answered ${res.status}${body.error ? `: ${body.error.slice(0, 80)}` : ''})`
+  } catch (e) {
+    return `memory (Upstash unreachable: ${(e as Error).message.slice(0, 80)})`
+  }
+}
+
+/** Expensive or mutating endpoints (20 req/min) */
+export const importLimiter = rateLimit({ name: 'import', windowMs: 60_000, max: 20 })
 
 /** General API limiter (120 req/min) */
-export const apiLimiter    = rateLimit({ windowMs: 60_000, max: 120 })
+export const apiLimiter    = rateLimit({ name: 'api', windowMs: 60_000, max: 120 })
 
 /** Support chat — every message is a paid model call (15/min per user) */
-export const chatLimiter   = rateLimit({ windowMs: 60_000, max: 15 })
+export const chatLimiter   = rateLimit({ name: 'chat', windowMs: 60_000, max: 15 })
 
 /** Invites — sends mail to addresses we don't control (10/min per user) */
-export const inviteLimiter = rateLimit({ windowMs: 60_000, max: 10 })
+export const inviteLimiter = rateLimit({ name: 'invite', windowMs: 60_000, max: 10 })
 
 /** Unauthenticated endpoints, keyed by IP (60/min) */
-export const publicLimiter = rateLimit({ windowMs: 60_000, max: 60 })
+export const publicLimiter = rateLimit({ name: 'public', windowMs: 60_000, max: 60 })

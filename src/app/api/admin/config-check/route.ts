@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requirePlatformAdmin } from '@/lib/platform-admin'
 import { checkEnv } from '@/lib/env-check'
+import { rateLimitBackend } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,10 +16,17 @@ export async function GET() {
 
   const production = process.env.VERCEL_ENV === 'production'
   const { vars, problems } = checkEnv(process.env, { production })
+  // Live checks, not just "is the variable set".
+  const rateLimits = await rateLimitBackend()
+  if (rateLimits !== 'upstash' && !problems.some(p => p.startsWith('UPSTASH_'))) {
+    problems.push(`Rate limits: ${rateLimits}`)
+  }
   return NextResponse.json(
     {
       environment: process.env.VERCEL_ENV ?? process.env.NODE_ENV,
       ok: problems.length === 0,
+      rate_limits: rateLimits,
+      sentry: process.env.NEXT_PUBLIC_SENTRY_DSN ? 'configured' : 'not configured',
       problems,
       vars,
     },

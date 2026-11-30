@@ -19,7 +19,7 @@ import {
  */
 
 /** Three per five minutes: enough to retry, not enough to hammer the database. */
-const exportLimiter = rateLimit({ windowMs: 5 * 60_000, max: 3 })
+const exportLimiter = rateLimit({ name: 'export', windowMs: 5 * 60_000, max: 3 })
 
 export async function GET() {
   const auth = await requireAnyRole('owner', 'admin')
