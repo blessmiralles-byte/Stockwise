@@ -123,6 +123,17 @@ export function rateLimit(options: RateLimitOptions) {
 }
 
 /**
+ * Enough to tell WHICH database and token the deployment uses, without the
+ * secret: the endpoint host, and the token's first 4 characters and length.
+ */
+export function upstashFingerprint(): { endpoint: string | null; token: string | null } {
+  const url = upstashUrl(), token = upstashToken()
+  let endpoint: string | null = null
+  try { endpoint = url ? new URL(url).host : null } catch { endpoint = 'not a valid URL' }
+  return { endpoint, token: token ? `${token.slice(0, 4)}… (${token.length} characters)` : null }
+}
+
+/**
  * Whether limits are shared across servers right now. Pings Upstash; never
  * returns the URL or token.
  */

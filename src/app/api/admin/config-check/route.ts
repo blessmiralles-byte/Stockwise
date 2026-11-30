@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requirePlatformAdmin } from '@/lib/platform-admin'
 import { checkEnv } from '@/lib/env-check'
-import { rateLimitBackend } from '@/lib/rate-limit'
+import { rateLimitBackend, upstashFingerprint } from '@/lib/rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,14 +18,17 @@ export async function GET() {
   const { vars, problems } = checkEnv(process.env, { production })
   // Live checks, not just "is the variable set".
   const rateLimits = await rateLimitBackend()
-  if (rateLimits !== 'upstash' && !problems.some(p => p.startsWith('UPSTASH_'))) {
-    problems.push(`Rate limits: ${rateLimits}`)
+  // Skip only when the two variables are simply missing (already listed).
+  if (rateLimits !== 'upstash' && !problems.some(p => /^UPSTASH_REDIS_REST_(URL|TOKEN): Missing/.test(p))) {
+    problems.unshift(`Rate limits: ${rateLimits}`)
   }
   return NextResponse.json(
     {
       environment: process.env.VERCEL_ENV ?? process.env.NODE_ENV,
       ok: problems.length === 0,
       rate_limits: rateLimits,
+      // Compare with the Upstash database page (REST API section).
+      upstash: upstashFingerprint(),
       sentry: process.env.NEXT_PUBLIC_SENTRY_DSN ? 'configured' : 'not configured',
       problems,
       vars,
