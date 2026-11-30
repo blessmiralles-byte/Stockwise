@@ -52,6 +52,8 @@
     { "name": "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "level": "obsolete", "purpose": "Stripe is not used" },
     { "name": "BUSINESS_NAME",         "level": "obsolete", "purpose": "Not read; legal name lives in src/lib/legal.ts" },
     { "name": "NOTIFICATION_EMAIL",    "level": "obsolete", "purpose": "Not read; alerts go to each company's owners" },
-    { "name": "NEXT_PUBLIC_NOTIFICATION_EMAIL", "level": "obsolete", "purpose": "Not read; alerts go to each company's owners" }
+    { "name": "NEXT_PUBLIC_NOTIFICATION_EMAIL", "level": "obsolete", "purpose": "Not read; alerts go to each company's owners" },
+    { "name": "UPSTASH_REDIS_TOKEN",    "level": "obsolete", "purpose": "Wrong name, not read; the app uses UPSTASH_REDIS_REST_TOKEN" },
+    { "name": "UPSTASH_REDIS_Rest_URL", "level": "obsolete", "purpose": "Wrong name (case), not read; the app uses UPSTASH_REDIS_REST_URL" }
   ]
 }
