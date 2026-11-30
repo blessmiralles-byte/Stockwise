@@ -287,6 +287,15 @@ alerts go to the company's owners; `.env.example` rewritten and now tracked; `.e
 its five unused lines; the billing.ts Stripe comment fixed (account-export's `stripe` column
 filter stays as a safety net).
 
+**2026-11-30, Sentry was never running:** `instrumentation.ts` and `sentry.*.config.ts` sat in
+the project root, but with a `src/` folder Next.js only loads `src/instrumentation*.ts`, and
+Turbopack never loads `sentry.client.config.ts`. Replaced by `src/instrumentation.ts` (server,
+with `onRequestError`) and `src/instrumentation-client.ts` (browser, no replay). Proven locally
+against a fake ingest: the server test error arrived as an event, the browser client starts with
+the DSN, traces ~1 in 10. `/api/admin/sentry-test` (platform admins only) throws on purpose so
+the owner can see an issue arrive in Sentry. Owner progress: PLATFORM_ADMIN_EMAILS set,
+TRIAL_HASH_PEPPER set (never change it), leftovers deleted; Upstash + Sentry being added.
+
 > **Owner to do in Vercel (Production):** add `PLATFORM_ADMIN_EMAILS` = your sign-in email,
 > redeploy, open `/api/admin/config-check` signed in, and fix whatever `problems` lists
 > (delete leftovers such as `POS_API_KEY`, `ACCOUNTING_API_KEY`, `JOBLEDGER_API_KEY`, any

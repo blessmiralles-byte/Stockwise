@@ -1,6 +1,6 @@
 import type { NextConfig } from 'next'
 import path from 'path'
-import { withSentryConfig } from '@sentry/nextjs'
+import { withSentryConfig } from '@sentry/nextjs/config'
 
 const isDev = process.env.NODE_ENV !== 'production'
 
@@ -60,7 +60,6 @@ export default withSentryConfig(nextConfig, {
   org:     process.env.SENTRY_ORG,
   project: process.env.SENTRY_PROJECT,
   silent: !process.env.CI,
-  disableLogger: true,
+  // Uploads source maps (readable stack traces) only when the token is set.
   sourcemaps: { disable: !process.env.SENTRY_AUTH_TOKEN },
-  autoInstrumentMiddleware: false,
 })

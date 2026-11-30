@@ -22,7 +22,7 @@ describe('env-vars.json', () => {
   it('lists every variable the code reads', () => {
     const sources = [
       ...files(join(ROOT, 'src')),
-      ...['next.config.ts', 'sentry.client.config.ts', 'sentry.server.config.ts', 'sentry.edge.config.ts', 'instrumentation.ts']
+      ...['next.config.ts']
         .map(f => join(ROOT, f)),
     ]
     const read = new Set<string>()
