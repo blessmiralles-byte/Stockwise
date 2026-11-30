@@ -551,7 +551,11 @@ function LedgerTab() {
     return { totalQty, avgCost, product, locations: matching }
   }, [invData, selectedProduct])
 
-  const { data, loading, error } = useApi<{ data: any[] }>(
+  type Totals = { qty_in: number; qty_out: number; value_in: number; value_out: number; movements?: number }
+  const { data, loading, error } = useApi<{
+    data: any[]; count?: number; shown?: number; truncated?: boolean
+    totals?: Totals; totals_by_type?: Record<string, Totals>
+  }>(
     selectedProduct ? `/api/inventory/ledger?product_id=${selectedProduct}` : null
   )
   const allRows = data?.data ?? []
@@ -560,12 +564,19 @@ function LedgerTab() {
     ? allRows
     : allRows.filter((r: any) => r.transaction_type === typeFilter)
 
-  // Totals
-  const totalDebitQty   = rows.reduce((s: number, r: any) => s + r.qty_in,    0)
-  const totalCreditQty  = rows.reduce((s: number, r: any) => s + r.qty_out,   0)
-  const totalDebitVal   = rows.reduce((s: number, r: any) => s + r.value_in,  0)
-  const totalCreditVal  = rows.reduce((s: number, r: any) => s + r.value_out, 0)
+  // Totals cover the whole history (worked out on the server), not just the
+  // rows listed — older movements may not be in the list.
+  const sum = (k: Exclude<keyof Totals, "movements">) => rows.reduce((s: number, r: any) => s + r[k], 0)
+  const t: Totals | undefined = typeFilter === 'all'
+    ? data?.totals
+    : (data?.totals_by_type ? (data.totals_by_type[typeFilter] ?? { qty_in: 0, qty_out: 0, value_in: 0, value_out: 0, movements: 0 }) : undefined)
+  const totalDebitQty   = t?.qty_in    ?? sum('qty_in')
+  const totalCreditQty  = t?.qty_out   ?? sum('qty_out')
+  const totalDebitVal   = t?.value_in  ?? sum('value_in')
+  const totalCreditVal  = t?.value_out ?? sum('value_out')
   const closingBalance  = rows.length > 0 ? rows[0].running_balance : 0   // rows are newest-first
+  const hiddenOlder     = (data?.count ?? 0) - (data?.shown ?? allRows.length)
+  const movementCount   = t?.movements ?? rows.length
 
   return (
     <>
@@ -668,7 +679,7 @@ function LedgerTab() {
             <p className={`text-lg font-bold tabular-nums ${totalDebitQty - totalCreditQty >= 0 ? 'text-slate-900' : 'text-red-600'}`}>
               {totalDebitQty - totalCreditQty >= 0 ? '+' : ''}{(totalDebitQty - totalCreditQty).toLocaleString()}
             </p>
-            <p className="text-xs text-slate-400 mt-0.5">{rows.length} transaction{rows.length !== 1 ? 's' : ''}</p>
+            <p className="text-xs text-slate-400 mt-0.5">{movementCount.toLocaleString()} transaction{movementCount !== 1 ? "s" : ""}</p>
           </div>
           <div className="bg-indigo-50 border border-indigo-100 rounded-lg px-4 py-3">
             <div className="flex items-center gap-1.5 text-indigo-600 text-xs font-medium mb-1">
@@ -683,6 +694,13 @@ function LedgerTab() {
       )}
 
       {/* ── Ledger table ─────────────────────────────────────────── */}
+      {selectedProduct && !loading && hiddenOlder > 0 && (
+        <p className="text-xs text-slate-500">
+          Showing the latest {(data?.shown ?? 0).toLocaleString()} of {(data?.count ?? 0).toLocaleString()} movements.
+          Totals and running balances include all of them.
+          {data?.truncated && ' The history is longer than Stocked reads in one go, so the oldest movements are left out.'}
+        </p>
+      )}
       {selectedProduct && (
         <Card>
           <CardContent className="p-0">
