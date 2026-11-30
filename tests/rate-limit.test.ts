@@ -35,6 +35,16 @@ describe('without Upstash (memory)', () => {
   })
 })
 
+describe('pasted values', () => {
+  it('drops quotes, spaces and a pasted NAME= prefix', async () => {
+    const { cleanEnvValue } = await load()
+    expect(cleanEnvValue(' "abc123" \n', 'X')).toBe('abc123')
+    expect(cleanEnvValue('UPSTASH_REDIS_REST_TOKEN="abc123"', 'UPSTASH_REDIS_REST_TOKEN')).toBe('abc123')
+    expect(cleanEnvValue("'https://x.upstash.io'", 'U')).toBe('https://x.upstash.io')
+    expect(cleanEnvValue(undefined, 'X')).toBe('')
+  })
+})
+
 describe('with Upstash', () => {
   beforeEach(() => {
     process.env.UPSTASH_REDIS_REST_URL = 'https://example.upstash.io/'

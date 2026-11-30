@@ -36,14 +36,27 @@ export function rateLimitKey(name: string, identifier: string): string {
 
 // ── Upstash Redis backend ─────────────────────────────────────────────────────
 
+/**
+ * Env values as pasted from the Upstash ".env" tab can carry quotes, spaces or
+ * the whole `NAME=value` line. Take just the value.
+ */
+export function cleanEnvValue(raw: string | undefined, name: string): string {
+  let v = (raw ?? '').trim()
+  if (v.startsWith(`${name}=`)) v = v.slice(name.length + 1).trim()
+  v = v.replace(/^["']|["']$/g, '').trim()
+  return v
+}
+const upstashUrl   = () => cleanEnvValue(process.env.UPSTASH_REDIS_REST_URL, 'UPSTASH_REDIS_REST_URL').replace(/\/$/, '')
+const upstashToken = () => cleanEnvValue(process.env.UPSTASH_REDIS_REST_TOKEN, 'UPSTASH_REDIS_REST_TOKEN')
+
 async function redisCheck(key: string, windowMs: number, max: number): Promise<RateLimitResult> {
-  const url   = process.env.UPSTASH_REDIS_REST_URL!
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN!
+  const url   = upstashUrl()
+  const token = upstashToken()
   const now   = Date.now()
   const win   = Math.max(1, Math.floor(windowMs / 1000)) // Redis TTL in seconds
 
   // INCR + EXPIRE in one round trip; NX sets the TTL only when the key is new.
-  const res = await fetch(`${url.replace(/\/$/, '')}/pipeline`, {
+  const res = await fetch(`${url}/pipeline`, {
     method:  'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify([
@@ -90,8 +103,7 @@ function memoryCheck(key: string, windowMs: number, max: number): RateLimitResul
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-const isRedisConfigured = () =>
-  !!(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN)
+const isRedisConfigured = () => !!(upstashUrl() && upstashToken())
 
 export function rateLimit(options: RateLimitOptions) {
   const windowMs = options.windowMs ?? 60_000
@@ -117,9 +129,8 @@ export function rateLimit(options: RateLimitOptions) {
 export async function rateLimitBackend(): Promise<'upstash' | 'memory (Upstash not configured)' | string> {
   if (!isRedisConfigured()) return 'memory (Upstash not configured)'
   try {
-    const url = process.env.UPSTASH_REDIS_REST_URL!.replace(/\/$/, '')
-    const res = await fetch(`${url}/ping`, {
-      headers: { Authorization: `Bearer ${process.env.UPSTASH_REDIS_REST_TOKEN}` },
+    const res = await fetch(`${upstashUrl()}/ping`, {
+      headers: { Authorization: `Bearer ${upstashToken()}` },
       cache: 'no-store',
     })
     const body = await res.json().catch(() => ({})) as { result?: string; error?: string }
