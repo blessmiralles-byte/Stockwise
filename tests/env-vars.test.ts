@@ -99,3 +99,11 @@ describe('platform admins', () => {
     }
   })
 })
+
+describe('cross-company job runs are admin-only', () => {
+  it('the retention dry run (lists other companies) needs a platform admin', () => {
+    const src = readFileSync(join(ROOT, 'src', 'app', 'api', 'notifications', 'retention', 'route.ts'), 'utf8')
+    expect(src).toContain('requirePlatformAdmin()')
+    expect(/requireRole|requireAnyRole/.test(src)).toBe(false)
+  })
+})

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   RETENTION, retentionAction, inactiveFrom, daysUntilPurge, retentionCopy, daysSince,
+  isLive, needsRetentionReset, RETENTION_RESET,
   type RetentionOrg,
 } from '@/lib/retention'
 
@@ -141,5 +142,41 @@ describe('the countdown and the wording', () => {
 
   it('says tomorrow rather than "in 1 days"', () => {
     expect(retentionCopy('warn_final', { businessName: 'Acme', daysLeft: 1 }).subject).toContain('tomorrow')
+  })
+})
+
+describe('coming back restarts the countdown', () => {
+  // ABC Corporation, 2026-11-30: cancelled in October, active again, but still
+  // carrying the October start date.
+  const reactivated: RetentionOrg = {
+    id: 'o3', plan: 'pro', plan_status: 'active', trial_ends_at: null,
+    inactive_since: day(-80), retention_emails: { warn_first: day(-40), warn_final: day(-30) },
+  }
+
+  it('treats paid and free plans as live, trials and cancellations as not', () => {
+    expect(isLive({ plan: 'pro', plan_status: 'active' })).toBe(true)
+    expect(isLive({ plan: 'tools_free', plan_status: 'active' })).toBe(true)
+    expect(isLive({ plan: 'pro', plan_status: 'past_due' })).toBe(true)
+    expect(isLive({ plan: 'trial', plan_status: 'active' })).toBe(false)
+    expect(isLive({ plan: 'pro', plan_status: 'cancelled' })).toBe(false)
+  })
+
+  it('spots a live account still holding an old countdown', () => {
+    expect(needsRetentionReset(reactivated)).toBe(true)
+    expect(needsRetentionReset({ ...reactivated, ...RETENTION_RESET })).toBe(false)
+    expect(needsRetentionReset({ ...reactivated, inactive_since: null, retention_emails: null })).toBe(false)
+    expect(needsRetentionReset(cancelled(10))).toBe(false)
+  })
+
+  it('without the reset, a new cancellation would be purged at once without new warnings', () => {
+    const recancelledStale = { ...reactivated, plan_status: 'cancelled' }
+    expect(retentionAction({ ...recancelledStale, inactive_since: day(-95) }, TODAY)).toBe('purge')
+  })
+
+  it('after the reset, a new cancellation starts at day 0 and warns again', () => {
+    const fresh = { ...reactivated, ...RETENTION_RESET, plan_status: 'cancelled', inactive_since: day(0) }
+    expect(retentionAction(fresh, TODAY)).toBe(null)
+    expect(retentionAction({ ...fresh, inactive_since: day(-60) }, TODAY)).toBe('warn_first')
+    expect(daysUntilPurge(fresh, TODAY)).toBe(RETENTION.purgeDay)
   })
 })

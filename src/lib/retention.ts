@@ -59,6 +59,24 @@ export function inactiveFrom(org: RetentionOrg, today: string | Date = new Date(
   return null
 }
 
+/** A paid or free plan that isn't cancelled: no countdown applies. */
+export function isLive(org: Pick<RetentionOrg, 'plan' | 'plan_status'>): boolean {
+  return org.plan !== 'trial' && org.plan_status !== 'cancelled'
+}
+
+/**
+ * Applied whenever an account becomes live again (payment, resume, Tools Free).
+ * Without it a later cancellation reused the old start date and the old
+ * "warnings sent" record, so data could be removed early or without fresh
+ * warnings.
+ */
+export const RETENTION_RESET = { inactive_since: null, retention_emails: {} } as const
+
+/** Whether a live account still carries countdown state from an earlier pause. */
+export function needsRetentionReset(org: RetentionOrg): boolean {
+  return isLive(org) && (!!org.inactive_since || Object.keys(org.retention_emails ?? {}).length > 0)
+}
+
 /**
  * What this account is due today.
  *
@@ -68,7 +86,7 @@ export function inactiveFrom(org: RetentionOrg, today: string | Date = new Date(
  */
 export function retentionAction(org: RetentionOrg, today: string | Date = new Date()): RetentionAction {
   // An active paid plan is live, full stop.
-  if (org.plan !== 'trial' && org.plan_status !== 'cancelled') return null
+  if (isLive(org)) return null
 
   const from = inactiveFrom(org, today)
   if (!from) return null

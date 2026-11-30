@@ -1,16 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
-import { requireAnyRole } from '@/lib/api-auth'
+import { requirePlatformAdmin } from '@/lib/platform-admin'
 import { sendRetentionWarning } from '@/lib/email'
 import { purgeOrganization } from '@/lib/org-purge'
-import { retentionAction, daysUntilPurge, inactiveFrom, RETENTION, type RetentionOrg } from '@/lib/retention'
+import {
+  retentionAction, daysUntilPurge, inactiveFrom, needsRetentionReset, RETENTION, RETENTION_RESET, type RetentionOrg,
+} from '@/lib/retention'
 
 /**
  * Data retention — warn, warn again, then remove.
  *
  * GET with the cron secret runs daily across every organization.
- * POST as an owner is a dry run: it reports what would happen, and sends and
- * deletes nothing.
+ * POST as a platform admin (PLATFORM_ADMIN_EMAILS) is a dry run: it reports what
+ * would happen across all companies, and sends and deletes nothing. It used to
+ * be open to any company owner, which showed them other companies' names.
  *
  * Deleting a customer's account is the most destructive thing this codebase
  * does, so it is deliberately hard to do by accident:
@@ -39,14 +42,31 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   if (isCronRequest(req)) return run(false)
-  const auth = await requireAnyRole('owner')
-  if (auth.error) return auth.error
+  const admin = await requirePlatformAdmin()
+  if (admin.error) return admin.error
   return run(true)
 }
 
 async function run(dryRun: boolean) {
   const supabase = createServiceClient()
   const today = new Date()
+
+  // Self-repair: an account that is live again must not keep an old countdown
+  // (start date or "warnings sent"), or a later cancellation would reuse it.
+  // The webhook and Tools Free switch reset it too; this catches anything else.
+  const reset: string[] = []
+  {
+    const { data: live } = await supabase
+      .from('organizations')
+      .select('id, name, plan, plan_status, trial_ends_at, inactive_since, retention_emails')
+      .neq('plan', 'trial')
+      .neq('plan_status', 'cancelled')
+    for (const org of (live ?? []) as (RetentionOrg & { name?: string })[]) {
+      if (!needsRetentionReset(org)) continue
+      reset.push(org.name ?? org.id)
+      if (!dryRun) await supabase.from('organizations').update(RETENTION_RESET).eq('id', org.id)
+    }
+  }
 
   // Only accounts that are paused: a lapsed trial, or a cancelled subscription.
   const { data: orgs, error } = await supabase
@@ -123,6 +143,8 @@ async function run(dryRun: boolean) {
     purge_enabled: purgeEnabled(),
     policy: { ...RETENTION },
     checked: orgs?.length ?? 0,
+    // Live accounts whose stale countdown was cleared (or would be, in a dry run).
+    reset: reset.length ? reset : undefined,
     warned,
     purged,
     // Due for removal but held back — either the switch is off, or this is a dry run.

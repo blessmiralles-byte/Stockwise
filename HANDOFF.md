@@ -294,7 +294,26 @@ with `onRequestError`) and `src/instrumentation-client.ts` (browser, no replay).
 against a fake ingest: the server test error arrived as an event, the browser client starts with
 the DSN, traces ~1 in 10. `/api/admin/sentry-test` (platform admins only) throws on purpose so
 the owner can see an issue arrive in Sentry. Owner progress: PLATFORM_ADMIN_EMAILS set,
-TRIAL_HASH_PEPPER set (never change it), leftovers deleted; Upstash + Sentry being added.
+TRIAL_HASH_PEPPER set (never change it), leftovers deleted; Sentry set and PROVEN LIVE
+(2026-11-30: owner opened /api/admin/sentry-test, issue JAVASCRIPT-NEXTJS-1 arrived with release
+tag and Users 0; live chunks carry debug IDs, so source maps upload). Upstash: owner says added.
+
+**2026-11-30, two retention bugs found while checking the crons (fixed):**
+1. Reactivating (webhook back to active, or the Tools Free switch) never cleared
+   `inactive_since` / `retention_emails`. A later cancellation then reused the old start date
+   and the old "warnings sent" record, so data could be purged early and without fresh
+   warnings. ABC Corporation (pro, active) still carried inactive_since 2026-10-30; XYZ Co
+   (tools_free) a leftover warn_first. Fix: `RETENTION_RESET` / `isLive` / `needsRetentionReset`
+   in `lib/retention.ts`, applied in the webhook and tools-free routes, plus a self-repair pass
+   at the start of every retention run (reported as `reset`). Proven: local signed-webhook test
+   `node scripts/test-retention-reset.js http://localhost:3007` (server started with
+   `LEMONSQUEEZY_WEBHOOK_SECRET=local-webhook-test LEMONSQUEEZY_VARIANT_PRO_STANDARD=999001`),
+   7/7; admin dry run lists ABC Corporation and XYZ Co under `reset`.
+2. `POST /api/notifications/retention` (dry run) was open to any company owner and listed other
+   companies' names (proven live with a fresh account). Now platform admins only; test guard in
+   `tests/env-vars.test.ts`.
+Cron evidence from the database: the trial job wrote welcome timestamps on 2026-11-27 02:22
+UTC; retention acted 10-17 / 10-25 / 10-27. Owner to confirm all five in Vercel → Cron Jobs.
 
 > **Owner to do in Vercel (Production):** add `PLATFORM_ADMIN_EMAILS` = your sign-in email,
 > redeploy, open `/api/admin/config-check` signed in, and fix whatever `problems` lists

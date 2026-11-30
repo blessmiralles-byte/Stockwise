@@ -3,6 +3,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAnyRole } from '@/lib/api-auth'
 import { canSwitchToToolsFree } from '@/lib/billing'
 import { PLAN_CONFIG } from '@/lib/plan-config'
+import { RETENTION_RESET } from '@/lib/retention'
 
 /**
  * POST /api/billing/tools-free
@@ -45,6 +46,8 @@ export async function POST() {
       plan:        'tools_free',
       plan_status: 'active',
       max_users:   PLAN_CONFIG.tools_free.maxUsers,
+      // A live plan again: no retention countdown carries over.
+      ...RETENTION_RESET,
     })
     .eq('id', auth.orgId)
   if (error) {
