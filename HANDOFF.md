@@ -457,6 +457,12 @@ variants ($25/mo and $250/yr standard; $20/mo and $200/yr ASEAN) and set
 > 3. Report date ranges use UTC day boundaries, so a Philippine user's early-morning entries
 >    land on the previous day. Use the organization's time zone in `src/lib/report-data.ts`
 >    (`parseRange`) and in the expenses, cost-analysis, valuation and journal routes.
+> **Status 2026-12-01:** 5.1 done in A3, 5.2 in A4, 5.3 in A6. **5.4 DONE** (`368a083`): the
+> ledger pages through the whole history (`lib/ledger.ts` + `fetchAllPaged`), returns the newest
+> 1,000 rows plus totals overall and per type; live before/after with
+> `node scripts/test-ledger.js <url>` (1,200 movements: before, top row #500 and balance 500;
+> after, top row #1200, balance 800, 8/8). 5.5 next.
+>
 > 4. `src/app/api/inventory/ledger/route.ts` reads only the first 500 rows, oldest first, so the
 >    running balance is wrong for a busy item. Page it with `src/lib/fetch-paged.ts`.
 > 5. Search every API route for selects with no `.range()` or `.limit()` that feed a total, and
