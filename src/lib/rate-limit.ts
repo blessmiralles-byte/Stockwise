@@ -134,19 +134,26 @@ export function upstashFingerprint(): { endpoint: string | null; token: string |
 }
 
 /**
- * Whether limits are shared across servers right now. Pings Upstash; never
- * returns the URL or token.
+ * Whether limits are shared across servers right now. Runs the same INCR +
+ * EXPIRE the limiter does (a PING also succeeds with a read-only token, which
+ * cannot count). Never returns the URL or token.
  */
 export async function rateLimitBackend(): Promise<'upstash' | 'memory (Upstash not configured)' | string> {
   if (!isRedisConfigured()) return 'memory (Upstash not configured)'
   try {
-    const res = await fetch(`${upstashUrl()}/ping`, {
-      headers: { Authorization: `Bearer ${upstashToken()}` },
+    const key = rateLimitKey('config-check', 'probe')
+    const res = await fetch(`${upstashUrl()}/pipeline`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${upstashToken()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify([['INCR', key], ['EXPIRE', key, 60, 'NX']]),
       cache: 'no-store',
     })
-    const body = await res.json().catch(() => ({})) as { result?: string; error?: string }
-    if (res.ok && body.result === 'PONG') return 'upstash'
-    return `memory (Upstash answered ${res.status}${body.error ? `: ${body.error.slice(0, 80)}` : ''})`
+    const body = await res.json().catch(() => null) as { result?: unknown; error?: string }[] | { error?: string } | null
+    const step = Array.isArray(body) ? body.find(s => s?.error) : null
+    if (res.ok && Array.isArray(body) && !step && typeof body[0]?.result === 'number') return 'upstash'
+    const err = step?.error ?? (!Array.isArray(body) ? body?.error : undefined)
+    const hint = /NOPERM|readonly|read only/i.test(err ?? '') ? ' — this is the READ-ONLY token; use the standard one' : ''
+    return `memory (Upstash answered ${res.status}${err ? `: ${err.slice(0, 80)}` : ''}${hint})`
   } catch (e) {
     return `memory (Upstash unreachable: ${(e as Error).message.slice(0, 80)})`
   }

@@ -76,10 +76,22 @@ describe('with Upstash', () => {
     expect((await limit('u1')).ok).toBe(false)
   })
 
-  it('reports whether Upstash answers', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"result":"PONG"}', { status: 200 })))
+  it('reports whether Upstash can actually count', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('[{"result":1},{"result":1}]', { status: 200 })))
     expect(await (await load()).rateLimitBackend()).toBe('upstash')
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"WRONGPASS invalid password"}', { status: 401 })))
     expect(await (await load()).rateLimitBackend()).toMatch(/^memory \(Upstash answered 401: WRONGPASS/)
+  })
+
+  it('spots a read-only token (ping works, counting does not)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      '[{"error":"NOPERM this user has no permissions to run the \'incr\' command"},{"error":"NOPERM"}]', { status: 200 })))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const m = await load()
+    expect(await m.rateLimitBackend()).toMatch(/READ-ONLY token/)
+    // And the limiter itself falls back rather than counting wrongly.
+    const limit = m.rateLimit({ name: 'ro', max: 1 })
+    expect((await limit('u')).ok).toBe(true)
+    expect((await limit('u')).ok).toBe(false)
   })
 })
