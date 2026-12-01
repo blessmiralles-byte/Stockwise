@@ -474,11 +474,14 @@ variants ($25/mo and $250/yr standard; $20/mo and $200/yr ASEAN) and set
 > the Vercel build). Live before/after: `node scripts/test-paging.js <url>` (1,100 of everything):
 > 11 FAILED before, 13/13 after. `BASE_URL=… node scripts/test-roles.js run` now takes a server.
 >
-> **Found while measuring (owner decision):** Vercel functions run in `iad1` (Washington) and one
-> DB query adds ~0.28s, so Supabase is in another continent (likely Singapore). Every request pays
-> that per query. Fix = `"regions": ["<region next to Supabase>"]` in `vercel.json` once the owner
-> confirms the Supabase region (Project Settings → General). If it is not US, the privacy policy's
-> "Supabase — US (AWS)" row is wrong too; Upstash (us-east-1) would then be best recreated there.
+> **Region fixed 2026-12-01 (`cfb1b5e`):** Supabase is in Singapore; functions ran in `iad1`.
+> `vercel.json` now has `"regions": ["sin1"]`. Measured live: one-query endpoint median 610 ms →
+> 182 ms; depreciation of 1,100 assets 51 s → 7 s; test-paging 13/13 after the move. Privacy
+> policy now says Supabase Singapore, Vercel app servers Singapore (effective December 1, 2026).
+> **Still open (owner):** Upstash is in us-east-1, so each rate-limited request crosses the Pacific
+> (the no-DB pricing endpoint is now slower than the DB one, 303 ms). Recreate the Upstash Redis
+> database in ap-southeast-1 (Singapore), put its REST URL + standard token in Vercel, redeploy,
+> then change the privacy policy's Upstash row to Singapore.
 >
 > 4. `src/app/api/inventory/ledger/route.ts` reads only the first 500 rows, oldest first, so the
 >    running balance is wrong for a busy item. Page it with `src/lib/fetch-paged.ts`.
