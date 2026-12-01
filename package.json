@@ -10,7 +10,8 @@
     "seed": "tsx scripts/seed.ts",
     "build:only": "next build",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:flow": "node scripts/test-flow.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.117.1",

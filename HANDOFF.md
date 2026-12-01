@@ -488,7 +488,17 @@ variants ($25/mo and $250/yr standard; $20/mo and $200/yr ASEAN) and set
 > 5. Search every API route for selects with no `.range()` or `.limit()` that feed a total, and
 >    page them the same way.
 
-## Step 6 — Automated tests that sign in
+## Step 6 — Automated tests that sign in — DONE 2026-12-01
+
+`npm run test:flow -- <baseUrl>` (default http://localhost:3005), i.e. `scripts/test-flow.js`.
+Owner + procurement + operations in a throwaway Pro company; 51 checks covering stock per
+location after every step, approval and segregation-of-duties refusals, over-issue/over-return
+refusals, the count freeze, then ledger, valuation (purchases 180, issues 50, adjustments −20,
+closing 110) and a balanced journal. Passed locally and against www.stocked.tech; a forced
+failure still purges the company and its logins. Run it after any change to movements,
+returns, transfers, counts or the reports.
+
+Original brief:
 
 > There are no tests that exercise a route with a session and the database together; every real
 > bug this month was found by hand that way. Add a small suite (separate command, not part of
