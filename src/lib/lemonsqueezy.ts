@@ -193,6 +193,37 @@ export async function getSubscription(subscriptionId: string): Promise<any> {
 }
 
 /**
+ * Cancel at the end of the period already paid for. Lemon Squeezy keeps the
+ * subscription running until `ends_at`, then expires it (and the webhook moves
+ * the organization off the plan). Undo with resumeSubscription before then.
+ */
+export async function cancelSubscription(subscriptionId: string): Promise<any> {
+  const res = await fetch(`${LS_API}/subscriptions/${subscriptionId}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  })
+  if (!res.ok) {
+    throw new Error(`Lemon Squeezy cancel failed (${res.status}): ${await res.text()}`)
+  }
+  return res.json()
+}
+
+/** Take back a cancellation while the paid period is still running. */
+export async function resumeSubscription(subscriptionId: string): Promise<any> {
+  const res = await fetch(`${LS_API}/subscriptions/${subscriptionId}`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({
+      data: { type: 'subscriptions', id: String(subscriptionId), attributes: { cancelled: false } },
+    }),
+  })
+  if (!res.ok) {
+    throw new Error(`Lemon Squeezy resume failed (${res.status}): ${await res.text()}`)
+  }
+  return res.json()
+}
+
+/**
  * Verify a Lemon Squeezy webhook using the X-Signature header
  * (hex HMAC-SHA256 of the raw request body with the webhook signing secret).
  */

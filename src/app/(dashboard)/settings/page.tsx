@@ -18,6 +18,7 @@ import { PLAN_CONFIG, PAID_PLANS, FREE_TOOL_LIMIT, isPaidPlan, isPricingRegion, 
 import { isToolsPlan } from '@/lib/entitlements'
 import { createClient } from '@/lib/supabase/client'
 import { ApiKeysSection } from '@/components/settings/api-keys-section'
+import type { SubscriptionState } from '@/lib/subscription-state'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Role = 'owner' | 'procurement' | 'operations' | 'receiver' | 'finance' | 'viewer'
@@ -709,6 +710,31 @@ function BillingSection() {
   const [highlightPlan, setHighlightPlan] = useState<string | null>(null)
   const highlightRef = useRef<HTMLDivElement | null>(null)
 
+  // The live subscription (owner only — anyone else gets a 403 and sees nothing).
+  const { data: subData, refetch: refetchSub } = useApi<{ data: SubscriptionState }>(
+    org?.ls_subscription_id ? '/api/billing/subscription' : null)
+  const sub = subData?.data ?? null
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const [subBusy, setSubBusy] = useState(false)
+
+  const changeSubscription = async (action: 'cancel' | 'resume') => {
+    setSubBusy(true); setBillingError('')
+    try {
+      const res  = await fetch('/api/billing/subscription', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+      })
+      const json = await res.json()
+      if (!res.ok) { setBillingError(json.error ?? 'Could not change the subscription'); return }
+      setConfirmCancel(false)
+      refetchSub()
+    } catch {
+      setBillingError('Network error — please try again.')
+    } finally {
+      setSubBusy(false)
+    }
+  }
+  const fmtDay = (iso: string | null) => iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : ''
+
   // Pre-highlight the plan the visitor chose on the marketing site. The landing
   // pricing CTAs pass ?plan=, register stashes it, and we surface it here so the
   // intent isn't lost across the trial signup.
@@ -789,15 +815,66 @@ function BillingSection() {
                 <p className="text-xs text-slate-500 mt-0.5">
                   {org?.max_users} user seats
                 </p>
+                {sub?.renews_at && (
+                  <p className="text-xs text-slate-500 mt-0.5">Renews {fmtDay(sub.renews_at)}</p>
+                )}
+                {sub?.cancelled && sub.ends_at && (
+                  <p className="text-xs text-amber-700 mt-0.5">
+                    Cancelled — you keep this plan until {fmtDay(sub.ends_at)}
+                  </p>
+                )}
               </div>
               {org?.ls_subscription_id && (
-                <button onClick={openPortal} disabled={portalLoading}
-                  className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 font-medium transition-colors">
-                  {portalLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
-                  Manage Billing
-                </button>
+                <div className="flex flex-col items-end gap-2">
+                  <button onClick={openPortal} disabled={portalLoading}
+                    className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 font-medium transition-colors">
+                    {portalLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
+                    Manage Billing
+                  </button>
+                  {sub?.can_cancel && !confirmCancel && (
+                    <button onClick={() => setConfirmCancel(true)} className="text-xs text-slate-400 hover:text-red-600 transition-colors">
+                      Cancel subscription
+                    </button>
+                  )}
+                  {sub?.can_resume && (
+                    <button onClick={() => changeSubscription('resume')} disabled={subBusy}
+                      className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 font-medium transition-colors disabled:opacity-60">
+                      {subBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      Resume subscription
+                    </button>
+                  )}
+                </div>
               )}
             </div>
+
+            {confirmCancel && sub?.can_cancel && (
+              <div className="p-4 rounded-xl border border-red-200 bg-red-50 space-y-3">
+                <p className="text-sm font-semibold text-red-800">Cancel your subscription?</p>
+                <ul className="text-sm text-red-700 space-y-1 list-disc pl-5">
+                  <li>You won&apos;t be charged again.</li>
+                  <li>
+                    Everything keeps working until the end of the period you&apos;ve paid for
+                    {sub.renews_at ? <> ({fmtDay(sub.renews_at)})</> : null}, and you can resume any time before then.
+                  </li>
+                  <li>
+                    {onTools
+                      ? 'After that the account moves to the free Tools plan. Nothing is deleted.'
+                      : 'After that the account is paused. Your data is kept for 90 days, and you can download it or reactivate at any point.'}
+                  </li>
+                </ul>
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => changeSubscription('cancel')} disabled={subBusy}
+                    className="flex items-center gap-1.5 text-sm px-4 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700 font-medium transition-colors disabled:opacity-60">
+                    {subBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                    Cancel at end of period
+                  </button>
+                  <button onClick={() => setConfirmCancel(false)} disabled={subBusy}
+                    className="text-sm px-4 py-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium transition-colors">
+                    Keep my subscription
+                  </button>
+                </div>
+              </div>
+            )}
 
             {billingError && (
               <p className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2 flex items-center gap-2">

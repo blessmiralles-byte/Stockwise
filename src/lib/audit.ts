@@ -29,6 +29,8 @@ export type AuditAction =
   | 'product.code_change'
   | 'api_key.create'
   | 'api_key.revoke'
+  | 'billing.cancel'
+  | 'billing.resume'
 
 export async function logAudit(params: {
   actorId: string
