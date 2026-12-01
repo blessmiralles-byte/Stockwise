@@ -23,7 +23,7 @@ export const LEGAL_ENTITY: {
 }
 
 /** Shown as "Effective date" on both pages. Change whenever either page changes. */
-export const LEGAL_EFFECTIVE_DATE = 'November 18, 2026'
+export const LEGAL_EFFECTIVE_DATE = 'December 1, 2026'
 
 /** "Stocked" until the entity is registered, then "Stocked (operated by X)". */
 export function operatorName(): string {

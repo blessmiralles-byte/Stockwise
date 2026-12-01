@@ -109,7 +109,7 @@ export default function PrivacyPage() {
                   <tr>
                     <td className="px-3 py-2">Supabase</td>
                     <td className="px-3 py-2">Database and authentication hosting</td>
-                    <td className="px-3 py-2">US (AWS)</td>
+                    <td className="px-3 py-2">Singapore (AWS)</td>
                   </tr>
                   <tr>
                     <td className="px-3 py-2">Lemon Squeezy</td>
@@ -124,7 +124,7 @@ export default function PrivacyPage() {
                   <tr>
                     <td className="px-3 py-2">Vercel</td>
                     <td className="px-3 py-2">Application hosting and CDN</td>
-                    <td className="px-3 py-2">Global (US primary)</td>
+                    <td className="px-3 py-2">Singapore (app servers); global CDN</td>
                   </tr>
                   <tr>
                     <td className="px-3 py-2">Sentry (Functional Software, Inc.)</td>
