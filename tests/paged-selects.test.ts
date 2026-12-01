@@ -30,6 +30,7 @@ const ALLOWED: Record<string, string> = {
   'app/api/jobledger/readiness/route.ts:suppliers': 'inside fetchAllPaged further up (supplier pricing)',
   'app/api/products/route.ts:products': 'shared base query: the search path is .limit(100), the full list goes through selectAll',
   'lib/approval-chain.ts:approval_steps': 'steps() reads the steps of ONE document (the other two reads are paged)',
+  'app/api/assets/checkouts/route.ts:asset_checkouts': 'build() is run through selectAll (pending/out/overdue) or .limit(HISTORY_LIMIT) (history)',
 }
 
 const SRC = join(process.cwd(), 'src')
@@ -45,7 +46,10 @@ function unpagedBigSelects(): string[] {
   for (const f of [...files(join(SRC, 'app', 'api')), ...files(join(SRC, 'lib'))]) {
     const rel = relative(SRC, f).replaceAll('\\', '/')
     if (rel === 'lib/fetch-paged.ts') continue
-    const src = readFileSync(f, 'utf8')
+    // Normalise line endings: on Windows checkouts (CRLF) a blank line is
+    // "\r\n\r\n", the chain below never ends at it and the scan read on into
+    // later code — passing locally while failing on Vercel's Linux build.
+    const src = readFileSync(f, 'utf8').replace(/\r\n/g, '\n')
     const re = /\.from\(\s*['"]([a-z_]+)['"]\s*\)\s*\.select\(/g
     let m: RegExpExecArray | null
     while ((m = re.exec(src))) {
