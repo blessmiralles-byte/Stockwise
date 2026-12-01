@@ -16,6 +16,9 @@ const LOG_TYPES = [
   { value: 'purchase',    label: 'Receive Goods', emoji: '📦',  needsFrom: false, needsJob: false },
   { value: 'transfer',    label: 'Transfer',      emoji: '🔄',  needsFrom: true,  needsJob: false },
   { value: 'adjustment',  label: 'Adjust Stock',  emoji: '✏️', needsFrom: false, needsJob: false },
+  // Returns post to /api/returns, which checks what was issued / received.
+  { value: 'return',        label: 'Return from Job',  emoji: '↩️', needsFrom: false, needsJob: false },
+  { value: 'vendor_return', label: 'Return to Vendor', emoji: '📤', needsFrom: true,  needsJob: false },
 ]
 
 type Condition = 'good' | 'damaged' | 'missing'
@@ -107,7 +110,7 @@ function QtyStepper({ value, onChange, max }: { value: number; onChange: (n: num
         max={max}
         value={value}
         onChange={e => onChange(Math.max(1, Math.min(Number(e.target.value) || 1, max ?? 99999)))}
-        className="flex-1 text-center text-3xl font-bold text-gray-900 bg-transparent focus:outline-none"
+        className="flex-1 min-w-0 w-0 text-center text-3xl font-bold text-gray-900 bg-transparent focus:outline-none"
       />
       <button
         type="button"
@@ -168,8 +171,21 @@ export default function FieldLogPage() {
   const [conditionNotes, setConditionNotes] = useState('')
   const [doneStatus, setDoneStatus]     = useState('')
 
+  // Returns: where this item can come back from (jobs) or go back to (POs)
+  // Tagged with what it was fetched for, so a stale answer is never shown.
+  const [returnFetch, setReturnFetch]     = useState<{ key: string; data: { from_jobs: any[]; to_vendors: any[] } } | null>(null)
+  const [returnJob, setReturnJob]         = useState<number | null>(null)
+  const [returnPO, setReturnPO]           = useState('')
+  const [outcome, setOutcome]             = useState<'replacement' | 'credit'>('replacement')
+
   const logType    = LOG_TYPES[typeIdx]
   const isPurchase = logType.value === 'purchase'
+  const isJobReturn    = logType.value === 'return'
+  const isVendorReturn = logType.value === 'vendor_return'
+  const isReturn       = isJobReturn || isVendorReturn
+  const returnKey      = isReturn && product?.id ? `${logType.value}:${product.id}` : null
+  const returnOptions  = returnFetch && returnFetch.key === returnKey ? returnFetch.data : null
+  const returnFrom    = isJobReturn && returnJob != null ? returnOptions?.from_jobs?.[returnJob] : null
   // A "blind receipt" is goods received with no linked PO — there's no PO price
   // to validate cost against, so it must be approved by a manager before it
   // touches stock or the ledger.
@@ -188,6 +204,21 @@ export default function FieldLogPage() {
     fetch('/api/suppliers').then(r => r.json()).then(j => setSuppliers(j.data ?? [])).catch(() => {})
     fetch('/api/members').then(r => r.json()).then(j => setMembers(j.data ?? [])).catch(() => {})
   }, [isPurchase])
+
+  // For a return, look up the jobs this item is out on and the orders it came in on
+  useEffect(() => {
+    if (!returnKey) return
+    let live = true
+    const done = (data: { from_jobs: any[]; to_vendors: any[] }) => {
+      if (!live) return
+      setReturnFetch({ key: returnKey, data }); setReturnJob(null); setReturnPO('')
+    }
+    fetch(`/api/returns?product_id=${returnKey.split(':')[1]}`)
+      .then(r => r.json())
+      .then(j => done(j.data ?? { from_jobs: [], to_vendors: [] }))
+      .catch(() => done({ from_jobs: [], to_vendors: [] }))
+    return () => { live = false }
+  }, [returnKey])
 
   const handleScan = useCallback(async (barcode: string) => {
     setScanLookup(true)
@@ -279,6 +310,44 @@ export default function FieldLogPage() {
     // manager must approve before stock/ledger update.
     if (isBlindReceipt) mode = 'draft'
 
+    // Returns have their own endpoint and rules, and are always posted.
+    if (isReturn) {
+      if (isJobReturn && !returnFrom) { setErrorMsg('Choose which job the material is coming back from.'); return }
+      const locationId = isJobReturn ? toLocation : fromLocation
+      if (!locationId) { setErrorMsg(isJobReturn ? 'Choose the location it is going back into.' : 'Choose the location it is leaving from.'); return }
+      setSaveMode('post'); setSubmitting(true); setErrorMsg('')
+      const rbody: Record<string, any> = {
+        kind:         isJobReturn ? 'job' : 'vendor',
+        product_id:   product.id,
+        quantity:     qty,
+        location_id:  locationId,
+        reference_no: refNo.trim() || undefined,
+        notes:        notes.trim() || undefined,
+      }
+      if (isJobReturn) {
+        rbody.job_code       = returnFrom.job_code ?? null
+        rbody.cost_center_id = returnFrom.cost_center_id ?? null
+      } else if (returnPO) {
+        rbody.purchase_order_id = returnPO
+        rbody.outcome           = outcome
+      }
+      try {
+        const res  = await fetch('/api/returns', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rbody) })
+        const json = await res.json()
+        if (!res.ok) { setErrorMsg(json.error ?? 'Something went wrong'); setSubmitting(false); return }
+        setDoneStatus(
+          isJobReturn
+            ? `Back in stock — ${returnFrom.job_code ?? 'the job'} credited ${Number(json.credited ?? 0).toFixed(2)}`
+            : (json.warnings?.[0] ?? (returnPO ? (outcome === 'credit' ? 'Order reduced — credit due from the vendor' : 'Order reopened — replacement due') : 'Sent back to the vendor')),
+        )
+        setStep('done')
+      } catch {
+        setErrorMsg('Network error — please try again.')
+        setSubmitting(false)
+      }
+      return
+    }
+
     setSaveMode(mode)
     setSubmitting(true)
     setErrorMsg('')
@@ -364,6 +433,10 @@ export default function FieldLogPage() {
     setSelectedPO(null); setSelectedLine(null); setSupplierId('')
     setReceivedBy(''); setCondition('good'); setConditionNotes('')
     setDoneStatus('')
+    // Success leaves submitting on (the done screen replaces the form), so
+    // "Log Another" must clear it or the next entry is stuck on "Saving…".
+    setSubmitting(false)
+    setReturnFetch(null); setReturnJob(null); setReturnPO(''); setOutcome('replacement')
     setNewBarcode(''); setNewName(''); setNewUnit('pcs'); setNewReorder(''); setNewAttrs([]); setNewItemError('')
   }
 
@@ -711,9 +784,85 @@ export default function FieldLogPage() {
               <QtyStepper
                 value={qty}
                 onChange={setQty}
-                max={selectedLine ? selectedLine.quantity_ordered - selectedLine.quantity_received : undefined}
+                max={selectedLine ? selectedLine.quantity_ordered - selectedLine.quantity_received
+                  : returnFrom ? Number(returnFrom.net_qty) : undefined}
               />
             </div>
+
+            {/* Return from job: which job it is coming back from */}
+            {isJobReturn && (
+              <div>
+                <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">
+                  Returning From <span className="text-red-400">*</span>
+                </p>
+                {!returnOptions ? (
+                  <p className="text-sm text-gray-400 py-1">Checking where this item was issued…</p>
+                ) : returnOptions.from_jobs.length === 0 ? (
+                  <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3">
+                    Nothing of this item is out on a job, so there is nothing to return. Found extra stock? Use Adjust Stock.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {returnOptions.from_jobs.map((b: any, i: number) => (
+                      <button
+                        key={i} type="button"
+                        onClick={() => { setReturnJob(i); setQty(q => Math.min(q, Number(b.net_qty))) }}
+                        className={`w-full text-left px-4 py-3 rounded-2xl border flex items-center justify-between active:scale-[0.99] transition-all ${
+                          returnJob === i ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 bg-white'
+                        }`}
+                      >
+                        <span>
+                          <span className="block font-medium text-gray-900">
+                            {b.job_code ? `${b.job_code}${b.job_name ? ' — ' + b.job_name : ''}` : (b.cost_center ?? 'No job or cost center')}
+                          </span>
+                          {b.job_code && b.cost_center && <span className="block text-xs text-gray-500">{b.cost_center}</span>}
+                        </span>
+                        <span className="text-xs text-gray-500 whitespace-nowrap ml-3">{b.net_qty} out</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Return to vendor: against which order, and what the vendor will do */}
+            {isVendorReturn && (
+              <div className="space-y-3">
+                <div>
+                  <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">Purchase Order</p>
+                  <select
+                    value={returnPO}
+                    onChange={e => setReturnPO(e.target.value)}
+                    className="w-full h-14 px-4 rounded-2xl border border-gray-200 bg-white text-base focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm"
+                  >
+                    <option value="">— No purchase order —</option>
+                    {(returnOptions?.to_vendors ?? []).map((v: any) => (
+                      <option key={v.purchase_order_id} value={v.purchase_order_id}>
+                        {v.po_number} · {v.vendor} · {v.received_qty} received
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {returnPO && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {([
+                      ['replacement', 'Replacement', 'Order reopens'],
+                      ['credit',      'Credit / refund', 'Order is reduced'],
+                    ] as const).map(([v, label, hint]) => (
+                      <button
+                        key={v} type="button" onClick={() => setOutcome(v)}
+                        className={`text-left px-4 py-3 rounded-2xl border transition-all active:scale-95 ${
+                          outcome === v ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 bg-white'
+                        }`}
+                      >
+                        <p className="text-sm font-semibold text-gray-900">{label}</p>
+                        <p className="text-xs text-gray-500">{hint}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Purchase-specific fields */}
             {isPurchase && (
@@ -826,7 +975,10 @@ export default function FieldLogPage() {
             {condition !== 'missing' && (
               <div>
                 <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-3">
-                  {logType.value === 'transfer' ? 'From Location' : logType.needsFrom ? 'Source Location' : 'Destination Location'}
+                  {logType.value === 'transfer' ? 'From Location'
+                    : isJobReturn ? 'Back Into Location'
+                    : isVendorReturn ? 'Leaving From Location'
+                    : logType.needsFrom ? 'Source Location' : 'Destination Location'}
                 </p>
                 <LocationSelect
                   value={logType.needsFrom || logType.value === 'transfer' ? fromLocation : toLocation}
@@ -967,7 +1119,7 @@ export default function FieldLogPage() {
               >
                 {submitting
                   ? <><Loader2 className="w-5 h-5 animate-spin" /> Saving…</>
-                  : <>Confirm &amp; Log {qty}× {product?.unit_of_measure}</>
+                  : <>{isReturn ? 'Post Return' : 'Confirm & Log'} {qty}× {product?.unit_of_measure}</>
                 }
               </button>
             )}
