@@ -3,6 +3,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth, requireAnyRole } from '@/lib/api-auth'
 import { orgToday } from '@/lib/org-timezone'
 import { createNotification } from '@/lib/notify'
+import { selectAll } from '@/lib/fetch-paged'
 
 // GET /api/purchase-orders?status=draft&supplier_id=xxx
 export async function GET(req: NextRequest) {
@@ -14,27 +15,26 @@ export async function GET(req: NextRequest) {
   const supplierId = searchParams.get('supplier_id')
 
   const supabase = createServiceClient()
-  let query = supabase
-    .from('purchase_orders')
-    .select(`
-      *,
-      supplier:suppliers(id, name, lead_time_days),
-      lines:purchase_order_lines(
-        id, product_id, quantity_ordered, quantity_received, unit_cost, notes,
-        product:products(id, sku, name, unit_of_measure)
-      )
-    `)
-    .eq('org_id', auth.orgId)
-    .order('created_at', { ascending: false })
-
-  if (status) query = query.eq('status', status)
-  if (supplierId) query = query.eq('supplier_id', supplierId)
-  // "What is waiting on me?" — used by the phone app's task list.
-  if (searchParams.get('awaiting') === 'me') {
-    query = query.eq('current_approver_id', auth.userId).eq('status', 'pending_approval')
-  }
-
-  const { data, error } = await query
+  // Every matching purchase order (unpaged, the list stopped at 1,000).
+  const awaitingMe = searchParams.get('awaiting') === 'me'
+  const { rows: data, error } = await selectAll(() => {
+    let query = supabase
+      .from('purchase_orders')
+      .select(`
+        *,
+        supplier:suppliers(id, name, lead_time_days),
+        lines:purchase_order_lines(
+          id, product_id, quantity_ordered, quantity_received, unit_cost, notes,
+          product:products(id, sku, name, unit_of_measure)
+        )
+      `)
+      .eq('org_id', auth.orgId)
+    if (status) query = query.eq('status', status)
+    if (supplierId) query = query.eq('supplier_id', supplierId)
+    // "What is waiting on me?" — used by the phone app's task list.
+    if (awaitingMe) query = query.eq('current_approver_id', auth.userId).eq('status', 'pending_approval')
+    return query.order('created_at', { ascending: false }).order('id')
+  })
   if (error) {
     console.error('[GET /api/purchase-orders]', error)
     return NextResponse.json({ error: 'Failed to fetch purchase orders' }, { status: 500 })

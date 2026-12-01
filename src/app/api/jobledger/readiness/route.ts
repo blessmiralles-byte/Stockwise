@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { authenticateApiKey } from '@/lib/api-keys-server'
 import { createServiceClient } from '@/lib/supabase/service'
-import { fetchAllPaged } from '@/lib/fetch-paged'
+import { fetchAllPaged, selectAllIn } from '@/lib/fetch-paged'
 
 /** Supplier reliability looks back one rolling year. */
 const RELIABILITY_WINDOW_DAYS = 365
@@ -51,21 +51,25 @@ export async function POST(req: NextRequest) {
   const supabase = createServiceClient()
 
   // ── 1. Resolve SKUs → product IDs ────────────────────────────────────────────
-  const { data: products } = await supabase
+  // The materials list has no size limit, so every lookup below is chunked by
+  // id/SKU (long lists don't fit in one request) and paged (1,000-row cap).
+  const { rows: products } = await selectAllIn(skus, chunk => supabase
     .from('products')
     .select('id, sku, name, unit_of_measure, reorder_point, supplier_id, lead_time_days')
     .eq('org_id', org_id)
-    .in('sku', skus)
+    .in('sku', chunk)
+    .order('id'))
 
   const productBySku = new Map((products ?? []).map((p: any) => [p.sku, p]))
   const productIds   = (products ?? []).map((p: any) => p.id as string)
 
   // ── 2. On-hand stock totals ───────────────────────────────────────────────────
-  const { data: balances } = await supabase
+  const { rows: balances } = await selectAllIn(productIds, chunk => supabase
     .from('inventory_balances')
     .select('product_id, quantity, avg_cost')
     .eq('org_id', org_id)
-    .in('product_id', productIds)
+    .in('product_id', chunk)
+    .order('id'))
 
   const stockByProduct = new Map<string, { qty: number; avgCost: number }>()
   for (const b of (balances ?? []) as any[]) {
@@ -165,25 +169,27 @@ export async function POST(req: NextRequest) {
   }
 
   // ── 4. Supplier names ─────────────────────────────────────────────────────────
-  const { data: suppliers } = await supabase
+  const { rows: suppliers } = await selectAllIn(supplierIds as string[], chunk => supabase
     .from('suppliers')
     .select('id, name, lead_time_days, payment_terms')
     .eq('org_id', org_id)
-    .in('id', supplierIds)
+    .in('id', chunk)
+    .order('id'))
 
   const supplierById = new Map((suppliers ?? []).map((s: any) => [s.id, s]))
 
   // ── 5. Open POs covering each product ─────────────────────────────────────────
-  const { data: openPoLines } = await supabase
+  const { rows: openPoLines } = await selectAllIn(productIds, chunk => supabase
     .from('purchase_order_lines')
     .select(`
-      product_id,
+      id, product_id,
       quantity_ordered, quantity_received, unit_cost,
       purchase_order:purchase_orders(id, po_number, status, expected_date, supplier:suppliers(name))
     `)
     .eq('org_id', org_id)
-    .in('product_id', productIds)
+    .in('product_id', chunk)
     .in('purchase_orders.status', ['draft', 'sent', 'partial'])
+    .order('id'))
 
   const openPosByProduct = new Map<string, any[]>()
   for (const line of (openPoLines ?? []) as any[]) {

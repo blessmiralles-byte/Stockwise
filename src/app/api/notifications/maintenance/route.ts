@@ -3,6 +3,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth } from '@/lib/api-auth'
 import { sendMaintenanceAlert, type MaintenanceAlert } from '@/lib/email'
 import { todayInZone } from '@/lib/dates'
+import { selectAll, selectAllIn } from '@/lib/fetch-paged'
 
 /**
  * POST /api/notifications/maintenance
@@ -63,20 +64,19 @@ async function run(scopedOrgId: string | null) {
 
   const select = 'id, org_id, title, scheduled_date, notify_days_before, cost, performed_by, asset:fixed_assets(asset_tag, name)'
 
-  let overdueQ  = supabase.from('maintenance_schedules').select(select).eq('status', 'overdue')
-  let upcomingQ = supabase.from('maintenance_schedules').select(select).eq('status', 'scheduled')
-  if (scopedOrgId) {
-    overdueQ  = overdueQ.eq('org_id', scopedOrgId)
-    upcomingQ = upcomingQ.eq('org_id', scopedOrgId)
-  }
-
-  const [{ data: overdue }, { data: upcoming }] = await Promise.all([overdueQ, upcomingQ])
+  // Every schedule on the platform (or the caller's company). Unpaged this
+  // stopped at 1,000 rows across ALL companies, so most never got alerts.
+  const schedules = (status: string) => selectAll(() => {
+    let q = supabase.from('maintenance_schedules').select(select).eq('status', status)
+    if (scopedOrgId) q = q.eq('org_id', scopedOrgId)
+    return q.order('id')
+  })
+  const [{ rows: overdue }, { rows: upcoming }] = await Promise.all([schedules('overdue'), schedules('scheduled')])
 
   // Days are counted from each company's own "today", not the server's (UTC).
-  const scheduleOrgIds = [...new Set([...(overdue ?? []), ...(upcoming ?? [])].map((s: any) => s.org_id).filter(Boolean))]
-  const { data: zones } = scheduleOrgIds.length
-    ? await supabase.from('organizations').select('id, timezone').in('id', scheduleOrgIds)
-    : { data: [] as { id: string; timezone: string | null }[] }
+  const scheduleOrgIds = [...new Set([...overdue, ...upcoming].map((s: any) => s.org_id).filter(Boolean))]
+  const { rows: zones } = await selectAllIn<{ id: string; timezone: string | null }>(scheduleOrgIds, c =>
+    supabase.from('organizations').select('id, timezone').in('id', c).order('id'))
   const todayByOrg = new Map((zones ?? []).map((o: any) => [o.id as string, todayInZone(o.timezone)]))
   const now = new Date()
   const daysLeftFor = (orgId: string, d: string) => {
@@ -117,14 +117,15 @@ async function run(scopedOrgId: string | null) {
   const orgIds = [...byOrg.keys()]
 
   // Recipients: each org's active owners/admins, plus that org's own name.
-  const [{ data: orgs }, { data: recipients }] = await Promise.all([
-    supabase.from('organizations').select('id, name').in('id', orgIds),
-    supabase
+  const [{ rows: orgs }, { rows: recipients }] = await Promise.all([
+    selectAllIn(orgIds, c => supabase.from('organizations').select('id, name').in('id', c).order('id')),
+    selectAllIn(orgIds, c => supabase
       .from('user_profiles')
-      .select('org_id, email, role, is_active')
-      .in('org_id', orgIds)
+      .select('id, org_id, email, role, is_active')
+      .in('org_id', c)
       .in('role', ['owner', 'admin'])
-      .eq('is_active', true),
+      .eq('is_active', true)
+      .order('id')),
   ])
 
   const orgName = new Map((orgs ?? []).map((o: any) => [o.id, o.name as string]))

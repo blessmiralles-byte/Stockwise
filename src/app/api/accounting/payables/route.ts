@@ -5,6 +5,7 @@ import { getOrgTimeZone } from '@/lib/org-timezone'
 import { requireAuth } from '@/lib/api-auth'
 import { apiKeyFromHeader } from '@/lib/api-keys'
 import { authenticateApiKey } from '@/lib/api-keys-server'
+import { selectAll } from '@/lib/fetch-paged'
 
 /**
  * GET /api/accounting/payables
@@ -54,26 +55,26 @@ export async function GET(req: NextRequest) {
   const supabase = createServiceClient()
   const tz = await getOrgTimeZone(supabase, orgId)
 
-  let query = supabase
-    .from('purchase_orders')
-    .select(`
-      id, po_number, status, created_at, expected_date, notes,
-      supplier_invoice_no, supplier_invoice_date, supplier_invoice_amount,
-      supplier:suppliers(id, name, email),
-      lines:purchase_order_lines(
-        id, quantity_ordered, quantity_received, unit_cost,
-        product:products(id, sku, name, unit_of_measure)
-      )
-    `)
-    .eq('org_id', orgId)
-    .not('status', 'eq', 'cancelled')
-    .order('created_at', { ascending: false })
-    .limit(200)
-
-  if (isIsoDay(from)) query = query.gte('created_at', dayRangeInZone(from, from, tz).fromTs)
-  if (isIsoDay(to))   query = query.lte('created_at', dayRangeInZone(to, to, tz).toTs)
-
-  const { data: pos } = await query
+  // Every purchase order in the range. It used to take the newest 200, so the
+  // summary totals (PO value, received, invoiced) understated anything bigger.
+  const { rows: pos } = await selectAll(() => {
+    let query = supabase
+      .from('purchase_orders')
+      .select(`
+        id, po_number, status, created_at, expected_date, notes,
+        supplier_invoice_no, supplier_invoice_date, supplier_invoice_amount,
+        supplier:suppliers(id, name, email),
+        lines:purchase_order_lines(
+          id, quantity_ordered, quantity_received, unit_cost,
+          product:products(id, sku, name, unit_of_measure)
+        )
+      `)
+      .eq('org_id', orgId)
+      .not('status', 'eq', 'cancelled')
+    if (isIsoDay(from)) query = query.gte('created_at', dayRangeInZone(from, from, tz).fromTs)
+    if (isIsoDay(to))   query = query.lte('created_at', dayRangeInZone(to, to, tz).toTs)
+    return query.order('created_at', { ascending: false }).order('id')
+  })
 
   const result = (pos ?? []).map((po: any) => {
     const lines       = (po.lines ?? []) as any[]

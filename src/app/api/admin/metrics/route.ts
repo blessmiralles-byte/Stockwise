@@ -22,6 +22,7 @@
 import { NextResponse } from 'next/server'
 import { requirePlatformAdmin } from '@/lib/platform-admin'
 import { createServiceClient } from '@/lib/supabase/service'
+import { selectAll } from '@/lib/fetch-paged'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,20 +38,22 @@ export async function GET() {
   const ago30d   = new Date(now.getTime() - 30  * 24 * 60 * 60 * 1000).toISOString()
 
   // ── Fetch all orgs ──────────────────────────────────────────────────────────
-  const { data: orgs, error: orgsErr } = await service
+  const { rows: orgs, error: orgsErr } = await selectAll(() => service
     .from('organizations')
     .select('id, name, plan, created_at')
     .order('created_at', { ascending: false })
+    .order('id'))
 
   if (orgsErr) {
     return NextResponse.json({ error: 'Failed to load organizations' }, { status: 500 })
   }
 
   // ── Fetch all active user profiles + last_seen_at ──────────────────────────
-  const { data: profiles, error: profilesErr } = await service
+  const { rows: profiles, error: profilesErr } = await selectAll(() => service
     .from('user_profiles')
     .select('id, org_id, role, is_active, last_seen_at')
     .eq('is_active', true)
+    .order('id'))
 
   if (profilesErr) {
     return NextResponse.json({ error: 'Failed to load user profiles' }, { status: 500 })

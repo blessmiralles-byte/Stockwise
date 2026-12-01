@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth } from '@/lib/api-auth'
+import { selectAll } from '@/lib/fetch-paged'
 
 // GET /api/purchase-orders/pending — POs with outstanding quantities
 export async function GET() {
@@ -9,7 +10,7 @@ export async function GET() {
 
   const supabase = createServiceClient()
 
-  const { data, error } = await supabase
+  const { rows: data, error } = await selectAll(() => supabase
     .from('purchase_orders')
     .select(`
       id, po_number, status,
@@ -20,6 +21,7 @@ export async function GET() {
     .eq('org_id', auth.orgId)
     .in('status', ['draft', 'sent', 'partial'])
     .order('created_at', { ascending: false })
+    .order('id'))
 
   if (error) {
     console.error('[GET /api/purchase-orders/pending]', error)

@@ -6,6 +6,7 @@ import { purgeOrganization } from '@/lib/org-purge'
 import {
   retentionAction, daysUntilPurge, inactiveFrom, needsRetentionReset, RETENTION, RETENTION_RESET, type RetentionOrg,
 } from '@/lib/retention'
+import { selectAll } from '@/lib/fetch-paged'
 
 /**
  * Data retention — warn, warn again, then remove.
@@ -56,12 +57,13 @@ async function run(dryRun: boolean) {
   // The webhook and Tools Free switch reset it too; this catches anything else.
   const reset: string[] = []
   {
-    const { data: live } = await supabase
+    const { rows: live } = await selectAll<RetentionOrg & { name?: string }>(() => supabase
       .from('organizations')
       .select('id, name, plan, plan_status, trial_ends_at, inactive_since, retention_emails')
       .neq('plan', 'trial')
       .neq('plan_status', 'cancelled')
-    for (const org of (live ?? []) as (RetentionOrg & { name?: string })[]) {
+      .order('id'))
+    for (const org of live) {
       if (!needsRetentionReset(org)) continue
       reset.push(org.name ?? org.id)
       if (!dryRun) await supabase.from('organizations').update(RETENTION_RESET).eq('id', org.id)
@@ -69,14 +71,16 @@ async function run(dryRun: boolean) {
   }
 
   // Only accounts that are paused: a lapsed trial, or a cancelled subscription.
-  const { data: orgs, error } = await supabase
+  // This group only grows, so it is paged (unpaged, it stopped at 1,000).
+  const { rows: orgs, error } = await selectAll(() => supabase
     .from('organizations')
     .select('id, name, plan, plan_status, trial_ends_at, inactive_since, retention_emails')
     .or('plan.eq.trial,plan_status.eq.cancelled')
+    .order('id'))
 
   if (error) {
     console.error('[retention] orgs', error)
-    return NextResponse.json({ error: error.message ?? 'Failed to read organizations' }, { status: 500 })
+    return NextResponse.json({ error: (error as { message?: string }).message ?? 'Failed to read organizations' }, { status: 500 })
   }
 
   const warned: { org: string; action: string; daysLeft: number }[] = []

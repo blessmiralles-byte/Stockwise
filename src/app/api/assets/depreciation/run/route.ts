@@ -3,6 +3,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAnyRole } from '@/lib/api-auth'
 import { logAudit } from '@/lib/audit'
 import { computePeriodDepreciation, type DepreciableAsset } from '@/lib/depreciation'
+import { selectAll } from '@/lib/fetch-paged'
 
 /**
  * POST /api/assets/depreciation/run
@@ -41,28 +42,37 @@ export async function POST(req: NextRequest) {
 
   const supabase = createServiceClient()
 
-  // Load all active assets with depreciation data
-  const { data: assets, error: assetErr } = await supabase
+  // Load ALL active depreciable assets. Unpaged, Supabase returned at most
+  // 1,000 and the rest were silently never depreciated.
+  const { rows: assets, error: assetErr } = await selectAll(() => supabase
     .from('fixed_assets')
     .select('id, asset_tag, name, depreciation_method, useful_life_years, salvage_value, purchase_cost, current_value, purchase_date')
     .eq('org_id', auth.orgId)
     .eq('status', 'active')
     .not('depreciation_method', 'eq', 'none')
     .not('depreciation_method', 'is', null)
+    .order('id'))
 
   if (assetErr) {
     return NextResponse.json({ error: 'Failed to load assets' }, { status: 500 })
   }
 
-  // Check for already-posted entries in this period (idempotency guard)
-  const { data: existing } = await supabase
+  // Check for already-posted entries in this period (idempotency guard). It
+  // must see every row, and if it cannot be read we stop: carrying on would
+  // post this period a second time.
+  const { rows: existing, error: existingErr } = await selectAll(() => supabase
     .from('asset_depreciation_log')
-    .select('asset_id')
+    .select('id, asset_id')
     .eq('org_id', auth.orgId)
     .eq('period_start', period_start)
     .eq('period_end',   period_end)
+    .order('id'))
+  if (existingErr) {
+    console.error('[depreciation/run] could not read already-posted entries', existingErr)
+    return NextResponse.json({ error: 'Could not check what was already posted for this period. Nothing was posted; please try again.' }, { status: 500 })
+  }
 
-  const alreadyPosted = new Set((existing ?? []).map((r: any) => r.asset_id))
+  const alreadyPosted = new Set(existing.map((r: any) => r.asset_id))
 
   type DepreciationLine = {
     asset_id:            string
@@ -116,13 +126,19 @@ export async function POST(req: NextRequest) {
     })
   }
 
-  // Post to asset_depreciation_log and update current_value
+  // Post to asset_depreciation_log and update current_value. Log rows go in
+  // batches and value updates run a few at a time: one asset after another was
+  // two round trips each, which for a thousand assets outran the function's
+  // time limit and left the period half posted.
   const errors: string[] = []
+  const LOG_BATCH = 500, UPDATE_CONCURRENCY = 20
+  const posted: DepreciationLine[] = []
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i += LOG_BATCH) {
+    const batch = lines.slice(i, i + LOG_BATCH)
     const { error: logErr } = await supabase
       .from('asset_depreciation_log')
-      .insert({
+      .insert(batch.map(line => ({
         org_id:              auth.orgId,
         asset_id:            line.asset_id,
         period_start,
@@ -133,21 +149,25 @@ export async function POST(req: NextRequest) {
         book_value_after:    line.book_value_after,
         run_by:              auth.userId,
         notes:               `Period: ${period_start} to ${period_end}`,
-      })
-
+      })))
     if (logErr) {
-      errors.push(`${line.asset_tag}: ${logErr.message}`)
+      // The batch is one statement: none of it was posted. Name the assets so
+      // the run can simply be repeated (posted ones are skipped next time).
+      for (const line of batch) errors.push(`${line.asset_tag}: ${logErr.message}`)
       continue
     }
+    posted.push(...batch)
+  }
 
-    const { error: updateErr } = await supabase
-      .from('fixed_assets')
-      .update({ current_value: line.book_value_after })
-      .eq('id', line.asset_id)
-
-    if (updateErr) {
-      errors.push(`${line.asset_tag} (value update): ${updateErr.message}`)
-    }
+  for (let i = 0; i < posted.length; i += UPDATE_CONCURRENCY) {
+    await Promise.all(posted.slice(i, i + UPDATE_CONCURRENCY).map(async line => {
+      const { error: updateErr } = await supabase
+        .from('fixed_assets')
+        .update({ current_value: line.book_value_after })
+        .eq('id', line.asset_id)
+        .eq('org_id', auth.orgId)
+      if (updateErr) errors.push(`${line.asset_tag} (value update): ${updateErr.message}`)
+    }))
   }
 
   const totalDepreciation = lines.reduce((s, l) => s + l.depreciation_amount, 0)
@@ -161,7 +181,7 @@ export async function POST(req: NextRequest) {
     newValue:  {
       period_start,
       period_end,
-      assets_depreciated: lines.length - errors.length,
+      assets_depreciated: posted.length,
       total_depreciation:  totalDepreciation,
     },
   })
@@ -169,7 +189,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     data: {
       period: { period_start, period_end, days: periodDays },
-      assets_posted:      lines.length - errors.length,
+      assets_posted:      posted.length,
       total_depreciation: totalDepreciation,
       lines,
       skipped,

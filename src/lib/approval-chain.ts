@@ -2,6 +2,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { createNotification } from '@/lib/notify'
 import { logAudit, type AuditAction } from '@/lib/audit'
 import { fmtMoney, isUnlimited } from '@/lib/approvals'
+import { selectAll, selectAllIn } from '@/lib/fetch-paged'
 
 /**
  * Reporting-line approval chain for requisitions and purchase orders.
@@ -278,11 +279,11 @@ export async function cancelChain(sb: Svc, docType: DocType, docId: string) {
  */
 export async function handOverApprovals(sb: Svc, orgId: string, leaverId: string): Promise<number> {
   const leaver = await getMember(sb, orgId, leaverId)
-  const { data: pendingSteps } = await sb.from('approval_steps').select('*')
-    .eq('org_id', orgId).eq('approver_id', leaverId).eq('status', 'pending')
+  const { rows: pendingSteps } = await selectAll(() => sb.from('approval_steps').select('*')
+    .eq('org_id', orgId).eq('approver_id', leaverId).eq('status', 'pending').order('id'))
 
   let moved = 0
-  for (const step of (pendingSteps ?? []) as any[]) {
+  for (const step of pendingSteps as any[]) {
     const docType = step.doc_type as DocType
     const { data: doc } = await sb.from(DOC_TABLE[docType]).select('*').eq('id', step.doc_id).maybeSingle()
     if (!doc) continue
@@ -338,14 +339,17 @@ export interface TrailStep {
 export async function loadTrails(sb: Svc, orgId: string, docType: DocType, docIds: string[]): Promise<Map<string, TrailStep[]>> {
   const out = new Map<string, TrailStep[]>()
   if (docIds.length === 0) return out
-  const { data } = await sb.from('approval_steps')
-    .select(`doc_id, step_no, status, is_override, note, amount, created_at, acted_at,
+  // Chunked by document id (a long id list doesn't fit in one request) and
+  // paged (a list of documents easily has over 1,000 steps between them).
+  const { rows: data } = await selectAllIn(docIds, chunk => sb.from('approval_steps')
+    .select(`id, doc_id, step_no, status, is_override, note, amount, created_at, acted_at,
       approver:user_profiles!approver_id(id, full_name, email, job_title),
       acted_by:user_profiles!acted_by(id, full_name, email, job_title)`)
-    .eq('doc_type', docType).eq('org_id', orgId).in('doc_id', docIds)
+    .eq('doc_type', docType).eq('org_id', orgId).in('doc_id', chunk)
     // Resubmission voids have no note and are hidden; reassignments are shown.
     .or('status.neq.cancelled,note.not.is.null')
     .order('step_no', { ascending: true })
+    .order('id'))
 
   const person = (p: any) => p ? { id: p.id, name: memberName(p), job_title: p.job_title ?? null } : null
   for (const s of (data ?? []) as any[]) {

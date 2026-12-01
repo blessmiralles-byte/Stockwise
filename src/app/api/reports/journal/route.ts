@@ -3,6 +3,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAnyRole } from '@/lib/api-auth'
 import { dayRangeInZone, isIsoDay } from '@/lib/dates'
 import { getOrgTimeZone } from '@/lib/org-timezone'
+import { selectAll } from '@/lib/fetch-paged'
 import {
   inventoryPosting, depreciationPosting, assetPurchasePosting,
   invoiceReceiptPosting, ppvPosting, computeDisposal, disposalLegs, JOURNAL_SCOPE,
@@ -92,7 +93,8 @@ export async function GET(req: NextRequest) {
     if (include('return'))        txTypes.push('return')
     if (include('vendor_return')) txTypes.push('vendor_return')
 
-    const { data: txs } = await supabase
+    // Every movement in the period: an unpaged select stops at 1,000 rows.
+    const { rows: txs } = await selectAll(() => supabase
       .from('inventory_transactions')
       .select(`
         id, transaction_type, reference_no, quantity, unit_cost, total_cost, notes, created_at,
@@ -106,7 +108,7 @@ export async function GET(req: NextRequest) {
       .in('transaction_type', txTypes)
       .gte('created_at', fromDate.toISOString())
       .lte('created_at', toDate.toISOString())
-      .order('created_at')
+      .order('created_at').order('id'))
 
     for (const tx of txs ?? []) {
       const t          = tx as any
@@ -162,7 +164,7 @@ export async function GET(req: NextRequest) {
 
   // ── Asset depreciation ──────────────────────────────────────────────────────
   if (include('depreciation')) {
-    const { data: deps } = await supabase
+    const { rows: deps } = await selectAll(() => supabase
       .from('asset_depreciation_log')
       .select(`
         id, period_start, depreciation_amount, notes,
@@ -171,7 +173,7 @@ export async function GET(req: NextRequest) {
       .eq('org_id', auth.orgId)
       .gte('period_start', from)
       .lte('period_start', to)
-      .order('period_start')
+      .order('period_start').order('id'))
 
     const depPosting = depreciationPosting()
     for (const d of deps ?? []) {
@@ -194,14 +196,14 @@ export async function GET(req: NextRequest) {
 
   // ── Fixed-asset acquisitions ────────────────────────────────────────────────
   if (include('asset_purchase')) {
-    const { data: acquired } = await supabase
+    const { rows: acquired } = await selectAll(() => supabase
       .from('fixed_assets')
       .select('id, asset_tag, name, purchase_date, purchase_cost, category:categories(name)')
       .eq('org_id', auth.orgId)
       .gte('purchase_date', from)
       .lte('purchase_date', to)
       .gt('purchase_cost', 0)
-      .order('purchase_date')
+      .order('purchase_date').order('id'))
 
     const apPosting = assetPurchasePosting()
     for (const a of (acquired ?? []) as any[]) {
@@ -228,11 +230,12 @@ export async function GET(req: NextRequest) {
   // Undeposited Funds against the same gain/loss account — its net balance is
   // the gain or loss on the sale.
   if (include('asset_disposal')) {
-    const { data: assets } = await supabase
+    const { rows: assets } = await selectAll(() => supabase
       .from('fixed_assets')
       .select('id, asset_tag, name, status, purchase_cost, current_value, sale_price, disposed_at, retired_at, sold_at, category:categories(name)')
       .eq('org_id', auth.orgId)
       .in('status', ['disposed', 'retired', 'sold'])
+      .order('id'))
 
     for (const a of (assets ?? []) as any[]) {
       const when = a.disposed_at ?? a.retired_at ?? a.sold_at
@@ -267,7 +270,7 @@ export async function GET(req: NextRequest) {
 
   // ── Vendor invoice recorded: clear GR/IR into AP, plus any price variance ───
   if (include('invoice_receipt') || include('ppv')) {
-    const { data: matchedPos } = await supabase
+    const { rows: matchedPos } = await selectAll(() => supabase
       .from('purchase_orders')
       .select(`
         id, po_number, supplier_invoice_no, supplier_invoice_date, supplier_invoice_amount,
@@ -277,7 +280,7 @@ export async function GET(req: NextRequest) {
       .not('supplier_invoice_amount', 'is', null)
       .gte('supplier_invoice_date', from)
       .lte('supplier_invoice_date', to)
-      .order('supplier_invoice_date')
+      .order('supplier_invoice_date').order('id'))
 
     const invRec = invoiceReceiptPosting()
     for (const p of (matchedPos ?? []) as any[]) {

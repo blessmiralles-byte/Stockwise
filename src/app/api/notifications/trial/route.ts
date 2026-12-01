@@ -4,6 +4,7 @@ import { requireAnyRole } from '@/lib/api-auth'
 import { sendTrialEmail } from '@/lib/email'
 import { trialEmailDue, daysBetween, type TrialOrgRow } from '@/lib/trial-lifecycle'
 import { monthlyPrice } from '@/lib/plan-config'
+import { selectAll } from '@/lib/fetch-paged'
 
 /**
  * Trial lifecycle emails — welcome, a mid-trial nudge, the last day, and one
@@ -44,16 +45,19 @@ async function run({ dryRun, orgId }: { dryRun: boolean; orgId: string | null })
   const supabase = createServiceClient()
   const today = new Date()
 
-  let orgQ = supabase
-    .from('organizations')
-    .select('id, name, plan, plan_status, trial_ends_at, created_at, lifecycle_emails, pricing_region')
-    .eq('plan', 'trial')
-  if (orgId) orgQ = orgQ.eq('id', orgId)
-
-  const { data: orgs, error } = await orgQ
+  // Every company on a trial. Lapsed trials stay in this group, so it only
+  // grows; unpaged, companies past the first 1,000 never got their emails.
+  const { rows: orgs, error } = await selectAll(() => {
+    let q = supabase
+      .from('organizations')
+      .select('id, name, plan, plan_status, trial_ends_at, created_at, lifecycle_emails, pricing_region')
+      .eq('plan', 'trial')
+    if (orgId) q = q.eq('id', orgId)
+    return q.order('id')
+  })
   if (error) {
     console.error('[trial-emails] orgs', error)
-    return NextResponse.json({ error: error.message ?? 'Failed to read organizations' }, { status: 500 })
+    return NextResponse.json({ error: (error as { message?: string }).message ?? 'Failed to read organizations' }, { status: 500 })
   }
 
   const planned: { org: string; kind: string }[] = []

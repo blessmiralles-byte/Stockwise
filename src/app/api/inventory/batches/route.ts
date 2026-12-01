@@ -3,6 +3,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth } from '@/lib/api-auth'
 import { todayInZone, addDays } from '@/lib/dates'
 import { getOrgTimeZone } from '@/lib/org-timezone'
+import { selectAll } from '@/lib/fetch-paged'
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth()
@@ -14,30 +15,31 @@ export async function GET(req: NextRequest) {
 
   const supabase = createServiceClient()
 
-  let query = supabase
-    .from('inventory_batches')
-    .select(`
-      id, purchase_date, quantity_remaining, unit_cost,
-      reference_no, batch_no, expiration_date,
-      product:products(id, name, sku, unit_of_measure, track_expiry),
-      location:locations(id, name)
-    `)
-    .eq('org_id', auth.orgId)
-    .gt('quantity_remaining', 0)
-    .order('expiration_date', { ascending: true, nullsFirst: false })
-    .order('purchase_date', { ascending: true })
-
-  if (productId)      query = query.eq('product_id', productId)
-
   // The company's calendar day, so "expires today" flips at their midnight.
   const todayStr = todayInZone(await getOrgTimeZone(supabase, auth.orgId))
 
-  if (expiringDays > 0) {
-    query = query.lte('expiration_date', addDays(todayStr, expiringDays))
-    query = query.not('expiration_date', 'is', null)
-  }
-
-  const { data, error } = await query
+  // Every open batch (unpaged, the list stopped at 1,000).
+  const { rows: data, error } = await selectAll(() => {
+    let query = supabase
+      .from('inventory_batches')
+      .select(`
+        id, purchase_date, quantity_remaining, unit_cost,
+        reference_no, batch_no, expiration_date,
+        product:products(id, name, sku, unit_of_measure, track_expiry),
+        location:locations(id, name)
+      `)
+      .eq('org_id', auth.orgId)
+      .gt('quantity_remaining', 0)
+    if (productId) query = query.eq('product_id', productId)
+    if (expiringDays > 0) {
+      query = query.lte('expiration_date', addDays(todayStr, expiringDays))
+      query = query.not('expiration_date', 'is', null)
+    }
+    return query
+      .order('expiration_date', { ascending: true, nullsFirst: false })
+      .order('purchase_date', { ascending: true })
+      .order('id')
+  })
   if (error) {
     console.error('[GET /api/inventory/batches]', error)
     return NextResponse.json({ error: 'Failed to fetch batches' }, { status: 500 })

@@ -4,6 +4,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAnyRole } from '@/lib/api-auth'
 import { orgToday } from '@/lib/org-timezone'
 import { rateLimit } from '@/lib/rate-limit'
+import { selectAll } from '@/lib/fetch-paged'
 import {
   EXPORT_TABLES, EXPORT_ROW_LIMIT, toSheetRows, summarySheet,
 } from '@/lib/account-export'
@@ -47,17 +48,22 @@ export async function GET() {
   XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([[]]), summaryIndex)
 
   for (const spec of EXPORT_TABLES) {
-    const { data, error } = await supabase
-      .from(spec.table)
-      .select(spec.columns.join(', '))
-      .eq('org_id', auth.orgId)
-      .order(spec.orderBy ?? 'id', { ascending: true })
-      .limit(EXPORT_ROW_LIMIT)
+    // Paged: `.limit(20_000)` alone was capped at 1,000 rows by Supabase, so
+    // the "complete copy" stopped at 1,000 per table without saying so.
+    const { rows: data, truncated: cut, error } = await selectAll(() => {
+      let q = supabase
+        .from(spec.table)
+        .select(spec.columns.join(', '))
+        .eq('org_id', auth.orgId)
+        .order(spec.orderBy ?? 'id', { ascending: true })
+      if ((spec.orderBy ?? 'id') !== 'id') q = q.order('id', { ascending: true })
+      return q
+    }, { maxRows: EXPORT_ROW_LIMIT })
 
     // A table that doesn't exist yet (a migration not run) shouldn't sink the
     // whole export — note it as empty and carry on.
     if (error) {
-      console.warn('[account-export]', spec.table, error.message)
+      console.warn('[account-export]', spec.table, (error as { message?: string }).message ?? error)
       counts[spec.sheet] = 0
       XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([spec.columns]), spec.sheet)
       continue
@@ -65,7 +71,7 @@ export async function GET() {
 
     const rows = (data ?? []) as unknown as Record<string, unknown>[]
     counts[spec.sheet] = rows.length
-    if (rows.length >= EXPORT_ROW_LIMIT) truncated.push(spec.sheet)
+    if (cut) truncated.push(spec.sheet)
 
     const sheet = XLSX.utils.aoa_to_sheet(toSheetRows(spec, rows))
     sheet['!cols'] = spec.columns.map(c => ({ wch: Math.min(Math.max(c.length + 2, 12), 40) }))

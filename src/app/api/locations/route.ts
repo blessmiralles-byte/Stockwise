@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth, requireAnyRole } from '@/lib/api-auth'
+import { selectAll } from '@/lib/fetch-paged'
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth()
@@ -49,10 +50,12 @@ export async function GET(req: NextRequest) {
     .eq('org_id', auth.orgId)
     .eq('is_active', true)
 
-  const { data: balances } = await supabase
+  // Every balance, or each location's item count and value is understated.
+  const { rows: balances } = await selectAll<{ location_id: string; quantity: number; avg_cost: number }>(() => supabase
     .from('inventory_balances')
     .select('location_id, quantity, avg_cost')
     .eq('org_id', auth.orgId)
+    .order('id'))
 
   function getDescendants(parentId: string, all: typeof allLocs): string[] {
     const children = (all ?? []).filter(l => l.parent_id === parentId)

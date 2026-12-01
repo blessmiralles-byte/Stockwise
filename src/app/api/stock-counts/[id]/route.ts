@@ -4,6 +4,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth } from '@/lib/api-auth'
 import { createNotification } from '@/lib/notify'
 import { sendPushToUsers } from '@/lib/push'
+import { selectAll } from '@/lib/fetch-paged'
 
 // GET /api/stock-counts/:id
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -24,7 +25,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: 'Stock count not found' }, { status: 404 })
   }
 
-  const { data: lines, error: lineErr } = await supabase
+  // Every line: a full count of a big store is well over 1,000 items.
+  const { rows: lines, error: lineErr } = await selectAll(() => supabase
     .from('stock_count_lines')
     .select(`
       *,
@@ -40,6 +42,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     .eq('stock_count_id', id)
     .order('location_id')
     .order('product_id')
+    .order('id'))
 
   if (lineErr) {
     return NextResponse.json({ error: 'Failed to fetch count lines' }, { status: 500 })

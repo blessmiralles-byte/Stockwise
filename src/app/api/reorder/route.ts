@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth, requireAnyRole } from '@/lib/api-auth'
 import { orgToday } from '@/lib/org-timezone'
+import { selectAll } from '@/lib/fetch-paged'
 import { createNotification } from '@/lib/notify'
 import { belowReorderPoint, groupByVendor, type StockLine, type ReorderCandidate } from '@/lib/reorder'
 
@@ -28,16 +29,17 @@ export async function GET() {
   if (auth.error) return auth.error
 
   const supabase = createServiceClient()
-  const [{ data: balances, error }, { data: alerts }] = await Promise.all([
-    supabase.from('inventory_balances').select(BALANCE_SELECT).eq('org_id', auth.orgId),
-    supabase.from('reorder_alerts')
+  // Every stock line and open alert (unpaged, both stopped at 1,000).
+  const [{ rows: balances, error }, { rows: alerts }] = await Promise.all([
+    selectAll(() => supabase.from('inventory_balances').select(BALANCE_SELECT).eq('org_id', auth.orgId).order('id')),
+    selectAll(() => supabase.from('reorder_alerts')
       .select('product_id, status, po_id, triggered_at')
-      .eq('org_id', auth.orgId).in('status', ['open', 'ordered']),
+      .eq('org_id', auth.orgId).in('status', ['open', 'ordered']).order('id')),
   ])
 
   if (error) {
     console.error('[GET /api/reorder]', error)
-    return NextResponse.json({ error: error.message ?? 'Failed to read stock' }, { status: 500 })
+    return NextResponse.json({ error: (error as { message?: string }).message ?? 'Failed to read stock' }, { status: 500 })
   }
 
   const byProduct = new Map((alerts ?? []).map((a: any) => [a.product_id, a]))
@@ -77,8 +79,8 @@ export async function POST(req: NextRequest) {
   }
 
   const supabase = createServiceClient()
-  const { data: balances } = await supabase
-    .from('inventory_balances').select(BALANCE_SELECT).eq('org_id', auth.orgId)
+  const { rows: balances } = await selectAll(() => supabase
+    .from('inventory_balances').select(BALANCE_SELECT).eq('org_id', auth.orgId).order('id'))
 
   const candidates = belowReorderPoint((balances ?? []) as StockLine[])
     .filter(c => wanted.includes(c.product_id))

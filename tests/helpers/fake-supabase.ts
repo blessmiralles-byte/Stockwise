@@ -2,7 +2,7 @@
  * A tiny in-memory stand-in for the Supabase service client.
  *
  * It covers the query shapes our server code actually uses — select/eq/neq/in/
- * or/order/limit/maybeSingle/single, insert, update, and head+count — so the
+ * or/order (several keys)/limit/range/maybeSingle/single, insert, update, and head+count — so the
  * routing and claim logic can be tested without a database. It is deliberately
  * simple: if a test needs a shape this doesn't support, extend it here rather
  * than reaching for a real connection.
@@ -18,8 +18,10 @@ export function fakeSupabase(tables: Tables) {
     const filters: ((r: any) => boolean)[] = []
     let op: 'select' | 'update' = 'select'
     let patch: any = null
-    let orderBy: { col: string; asc: boolean } | null = null
+    // Several .order() calls sort by each in turn (the last is the tiebreak).
+    const orderBy: { col: string; asc: boolean }[] = []
     let lim: number | null = null
+    let offset = 0
     let wantCount = false
 
     const api: any = {
@@ -47,8 +49,10 @@ export function fakeSupabase(tables: Tables) {
         filters.push(r => clauses.some(c => c(r)))
         return api
       },
-      order(col: string, opts?: { ascending?: boolean }) { orderBy = { col, asc: opts?.ascending !== false }; return api },
+      order(col: string, opts?: { ascending?: boolean }) { orderBy.push({ col, asc: opts?.ascending !== false }); return api },
       limit(n: number) { lim = n; return api },
+      /** PostgREST .range(from, to) is inclusive — the pager in lib/fetch-paged uses it. */
+      range(from: number, to: number) { offset = from; lim = to - from + 1; return api },
       insert(rows: any | any[]) {
         const list = Array.isArray(rows) ? rows : [rows]
         for (const r of list) db[table].push({ id: r.id ?? `row-${++autoId}`, ...r })
@@ -66,11 +70,16 @@ export function fakeSupabase(tables: Tables) {
           else rows.forEach(r => Object.assign(r, patch))
           return { data: rows, error: null, count: rows.length }
         }
-        if (orderBy) {
-          const { col, asc } = orderBy
-          rows = [...rows].sort((a, b) => (a[col] > b[col] ? 1 : a[col] < b[col] ? -1 : 0) * (asc ? 1 : -1))
+        if (orderBy.length) {
+          rows = [...rows].sort((a, b) => {
+            for (const { col, asc } of orderBy) {
+              const c = a[col] > b[col] ? 1 : a[col] < b[col] ? -1 : 0
+              if (c) return asc ? c : -c
+            }
+            return 0
+          })
         }
-        if (lim != null) rows = rows.slice(0, lim)
+        if (offset || lim != null) rows = rows.slice(offset, lim != null ? offset + lim : undefined)
         return { data: wantCount ? null : rows, error: null, count: rows.length }
       },
       async maybeSingle() { const r = api.run(); return { data: r.data?.[0] ?? null, error: null } },

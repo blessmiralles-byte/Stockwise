@@ -2,6 +2,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { loadOpenCounts } from '@/lib/count-freeze-server'
 import { frozenBy, freezeMessage } from '@/lib/count-freeze'
 import { movementRefusal } from '@/lib/movement-errors'
+import { selectAllIn } from '@/lib/fetch-paged'
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -19,9 +20,9 @@ export async function requisitionAmounts(sb: Svc, orgId: string, reqs: { id: str
   )]
   const avgCost = new Map<string, number>()
   if (productIds.length) {
-    const { data } = await sb.from('inventory_balances')
-      .select('product_id, avg_cost').eq('org_id', orgId).in('product_id', productIds)
-    for (const b of (data ?? []) as any[]) {
+    const { rows: data } = await selectAllIn(productIds, chunk => sb.from('inventory_balances')
+      .select('product_id, avg_cost').eq('org_id', orgId).in('product_id', chunk).order('id'))
+    for (const b of data as any[]) {
       avgCost.set(b.product_id, Math.max(avgCost.get(b.product_id) ?? 0, Number(b.avg_cost ?? 0)))
     }
   }

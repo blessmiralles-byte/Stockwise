@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { authenticateApiKey } from '@/lib/api-keys-server'
 import { createServiceClient } from '@/lib/supabase/service'
+import { selectAllIn } from '@/lib/fetch-paged'
 
 /**
  * GET /api/jobledger/products?org_id=xxx[&q=search][&limit=50]
@@ -46,9 +47,13 @@ export async function GET(req: NextRequest) {
   const productIds = products.map((p: any) => p.id as string)
 
   // ── 2. Fetch latest PO line per product (with supplier) ──────────────────────
-  const { data: poLines, error: poErr } = await supabase
+  // Every PO line for these products (paged; a busy item has hundreds). The
+  // newest is chosen below by the PO's date: ordering on the embedded
+  // purchase_orders only sorted inside the embed, never the lines themselves.
+  const { rows: poLines, error: poErr } = await selectAllIn(productIds, chunk => supabase
     .from('purchase_order_lines')
     .select(`
+      id,
       product_id,
       unit_cost,
       purchase_order:purchase_orders(
@@ -57,8 +62,8 @@ export async function GET(req: NextRequest) {
       )
     `)
     .eq('org_id', orgId)
-    .in('product_id', productIds)
-    .order('created_at', { referencedTable: 'purchase_orders', ascending: false })
+    .in('product_id', chunk)
+    .order('id'))
 
   if (poErr) {
     console.error('[GET /api/jobledger/products] po lines', poErr)
@@ -73,7 +78,13 @@ export async function GET(req: NextRequest) {
     paymentTerms:   string | null
   }>()
 
-  for (const line of (poLines ?? []) as any[]) {
+  const poDate = (line: any) => {
+    const po = Array.isArray(line.purchase_order) ? line.purchase_order[0] : line.purchase_order
+    return String(po?.created_at ?? '')
+  }
+  // Newest purchase order first, so the first line seen per product is the latest price.
+  const newestFirst = [...(poLines as any[])].sort((a, b) => poDate(b).localeCompare(poDate(a)))
+  for (const line of newestFirst) {
     const pid = line.product_id as string
     if (poMap.has(pid)) continue   // already captured most recent
     const po       = Array.isArray(line.purchase_order) ? line.purchase_order[0] : line.purchase_order

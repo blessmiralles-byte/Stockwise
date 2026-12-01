@@ -7,6 +7,7 @@ import { orgToday } from '@/lib/org-timezone'
 import { isReadOnly } from '@/lib/permissions'
 import { startChain, loadTrails, loadMember, myAction } from '@/lib/approval-chain'
 import { requisitionAmounts, applyRequisitionApproval } from '@/lib/requisition-fulfilment'
+import { selectAll } from '@/lib/fetch-paged'
 
 const REQ_SELECT = `
   id, req_number, type, status, job_reference, job_code, notes, reject_reason, required_by,
@@ -38,25 +39,24 @@ export async function GET(req: NextRequest) {
   const awaitingMe = searchParams.get('awaiting') === 'me'
 
   const supabase = createServiceClient()
-  let query = supabase
-    .from('requisitions')
-    .select(REQ_SELECT)
-    .eq('org_id', auth.orgId)
-    .order('created_at', { ascending: false })
-
-  if (awaitingMe) {
-    query = query.eq('current_approver_id', auth.userId)
-  } else if (mine) {
-    query = query.eq('requested_by', auth.userId)
-  } else if (!CAN_SEE_ALL_ROLES.has(auth.role)) {
-    // Staff see their own requests plus anything routed to them for approval.
-    query = query.or(`requested_by.eq.${auth.userId},current_approver_id.eq.${auth.userId}`)
-  }
-
-  if (status) query = query.eq('status', status)
-  if (type)   query = query.eq('type',   type)
-
-  const { data, error } = await query
+  // Every matching request (unpaged, the list stopped at 1,000).
+  const { rows: data, error } = await selectAll(() => {
+    let query = supabase
+      .from('requisitions')
+      .select(REQ_SELECT)
+      .eq('org_id', auth.orgId)
+    if (awaitingMe) {
+      query = query.eq('current_approver_id', auth.userId)
+    } else if (mine) {
+      query = query.eq('requested_by', auth.userId)
+    } else if (!CAN_SEE_ALL_ROLES.has(auth.role)) {
+      // Staff see their own requests plus anything routed to them for approval.
+      query = query.or(`requested_by.eq.${auth.userId},current_approver_id.eq.${auth.userId}`)
+    }
+    if (status) query = query.eq('status', status)
+    if (type)   query = query.eq('type',   type)
+    return query.order('created_at', { ascending: false }).order('id')
+  })
   if (error) {
     console.error('[GET /api/requisitions]', error)
     return NextResponse.json({ error: 'Failed to fetch requisitions' }, { status: 500 })

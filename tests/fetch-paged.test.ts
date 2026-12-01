@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { fetchAllPaged, DEFAULT_PAGE_SIZE } from '@/lib/fetch-paged'
+import { fetchAllPaged, selectAll, selectAllIn, DEFAULT_PAGE_SIZE } from '@/lib/fetch-paged'
 
 /** A table of n rows that answers .range(from, to) the way PostgREST does. */
 function table(n: number) {
@@ -96,6 +96,57 @@ describe('when a page fails', () => {
     expect(r.error).toEqual({ message: 'connection reset' })
     expect(r.truncated).toBe(false)   // not "truncated" — failed
     expect(r.rows).toHaveLength(10)   // whatever arrived, for the caller to discard
+  })
+})
+
+/** A fake PostgREST builder over `rows`: .in() filters, .range() slices. */
+function fakeQuery(rows: { id: number; key: string }[], log: string[][] = []) {
+  return (filter?: string[]) => {
+    const subset = filter ? rows.filter(r => filter.includes(r.key)) : rows
+    return {
+      range: async (from: number, to: number) => {
+        log.push(filter ?? [])
+        return { data: subset.slice(from, to + 1), error: null }
+      },
+    }
+  }
+}
+
+describe('selectAll / selectAllIn', () => {
+  it('selectAll reads past the 1,000-row cap a page at a time', async () => {
+    const rows = Array.from({ length: 2500 }, (_, i) => ({ id: i, key: 'a' }))
+    const q = fakeQuery(rows)
+    const r = await selectAll(() => q())
+    expect(r.rows).toHaveLength(2500)
+    expect(r.truncated).toBe(false)
+  })
+
+  it('selectAllIn splits a long id list into chunks and pages each', async () => {
+    const keys = Array.from({ length: 250 }, (_, i) => `k${i}`)
+    const rows = keys.flatMap((k, i) => Array.from({ length: 10 }, (_, j) => ({ id: i * 10 + j, key: k })))
+    const log: string[][] = []
+    const q = fakeQuery(rows, log)
+    const r = await selectAllIn(keys, chunk => q(chunk), { chunkSize: 100 })
+    expect(r.rows).toHaveLength(2500)
+    expect(Math.max(...log.map(c => c.length))).toBeLessThanOrEqual(100)
+    expect(new Set(log.flat()).size).toBe(250)
+  })
+
+  it('selectAllIn de-duplicates ids and does nothing for an empty list', async () => {
+    const log: string[][] = []
+    const q = fakeQuery([{ id: 1, key: 'x' }], log)
+    expect((await selectAllIn(['x', 'x', 'x'], c => q(c))).rows).toHaveLength(1)
+    expect((await selectAllIn([], c => q(c))).rows).toEqual([])
+    expect(log).toHaveLength(1)
+  })
+
+  it('selectAllIn stops at the first failing chunk and reports it', async () => {
+    let n = 0
+    const r = await selectAllIn(Array.from({ length: 300 }, (_, i) => `k${i}`), () => ({
+      range: async () => (++n === 2 ? { data: null, error: { message: 'boom' } } : { data: [{ id: n }], error: null }),
+    }), { chunkSize: 100 })
+    expect(r.error).toEqual({ message: 'boom' })
+    expect(r.rows).toHaveLength(1)
   })
 })
 

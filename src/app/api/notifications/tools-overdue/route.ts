@@ -5,6 +5,7 @@ import { createNotification } from '@/lib/notify'
 import { sendToolsOverdue } from '@/lib/email'
 import { overdueToRemind, overdueSummary } from '@/lib/tool-returns'
 import { planHasFeature } from '@/lib/entitlements'
+import { selectAll, selectAllIn } from '@/lib/fetch-paged'
 
 /**
  * Overdue tools — chase what was due back and isn't.
@@ -47,23 +48,24 @@ async function run(scopedOrgId: string | null) {
   const supabase = createServiceClient()
   const now = new Date()
 
-  let q = supabase
-    .from('asset_checkouts')
-    .select(`
-      id, org_id, status, holder_name, job_code, job_reference, due_at,
-      overdue_notified_at, checked_out_by,
-      asset:fixed_assets(id, name, asset_tag)
-    `)
-    .eq('status', 'out')
-    .not('due_at', 'is', null)
-    .lt('due_at', now.toISOString())
-    .limit(2000)
-  if (scopedOrgId) q = q.eq('org_id', scopedOrgId)
-
-  const { data: out, error } = await q
+  // Every overdue check-out. `.limit(2000)` was still capped at 1,000 by Supabase.
+  const { rows: out, error } = await selectAll(() => {
+    let q = supabase
+      .from('asset_checkouts')
+      .select(`
+        id, org_id, status, holder_name, job_code, job_reference, due_at,
+        overdue_notified_at, checked_out_by,
+        asset:fixed_assets(id, name, asset_tag)
+      `)
+      .eq('status', 'out')
+      .not('due_at', 'is', null)
+      .lt('due_at', now.toISOString())
+    if (scopedOrgId) q = q.eq('org_id', scopedOrgId)
+    return q.order('id')
+  })
   if (error) {
     console.error('[tools-overdue]', error)
-    return NextResponse.json({ error: error.message ?? 'Failed to read checkouts' }, { status: 500 })
+    return NextResponse.json({ error: (error as { message?: string }).message ?? 'Failed to read checkouts' }, { status: 500 })
   }
 
   // One tenant's tools never inform another's: group before deciding anything.
@@ -77,14 +79,15 @@ async function run(scopedOrgId: string | null) {
     return NextResponse.json({ sent: false, reason: 'Nothing newly overdue', orgs_notified: 0 })
   }
 
-  const [{ data: orgs }, { data: people }] = await Promise.all([
-    supabase.from('organizations').select('id, name, plan').in('id', orgIds),
-    supabase.from('user_profiles').select('id, org_id, email, role, is_active')
-      .in('org_id', orgIds).in('role', ['owner', 'admin', 'operations', 'manager']).eq('is_active', true),
+  const [{ rows: orgs }, { rows: people }] = await Promise.all([
+    selectAllIn(orgIds, c => supabase.from('organizations').select('id, name, plan').in('id', c).order('id')),
+    selectAllIn(orgIds, c => supabase.from('user_profiles').select('id, org_id, email, role, is_active')
+      .in('org_id', c).in('role', ['owner', 'admin', 'operations', 'manager']).eq('is_active', true).order('id')),
   ])
   const orgName = new Map((orgs ?? []).map((o: any) => [o.id, o.name as string]))
   // Read apart from the names so a database without the column can't stop the reminders.
-  const { data: zones } = await supabase.from('organizations').select('id, timezone').in('id', orgIds)
+  const { rows: zones } = await selectAllIn(orgIds, c =>
+    supabase.from('organizations').select('id, timezone').in('id', c).order('id'))
   const orgZone = new Map((zones ?? []).map((o: any) => [o.id, (o.timezone as string | null) ?? null]))
   // The email is part of paid plans; the in-app notice goes to everyone.
   const emailsOn = new Set((orgs ?? []).filter((o: any) => planHasFeature(o.plan, 'tool_reminders')).map((o: any) => o.id))

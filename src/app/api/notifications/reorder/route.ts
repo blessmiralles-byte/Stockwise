@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/api-auth'
 import { createNotification } from '@/lib/notify'
 import { sendReorderAlert } from '@/lib/email'
 import { belowReorderPoint, planReorderAlerts, summarise, type StockLine } from '@/lib/reorder'
+import { selectAll, selectAllIn } from '@/lib/fetch-paged'
 
 /**
  * Reorder digest — the trigger that starts procurement.
@@ -54,12 +55,16 @@ async function run(scopedOrgId: string | null) {
   const supabase = createServiceClient()
   const now = new Date().toISOString()
 
-  let balanceQ = supabase.from('inventory_balances').select(BALANCE_SELECT)
-  if (scopedOrgId) balanceQ = balanceQ.eq('org_id', scopedOrgId)
-  const { data: balances, error } = await balanceQ
+  // Every stock line on the platform (or the caller's company). Unpaged this
+  // stopped at 1,000 rows across ALL companies, so most never got alerts.
+  const { rows: balances, error } = await selectAll(() => {
+    let q = supabase.from('inventory_balances').select(BALANCE_SELECT)
+    if (scopedOrgId) q = q.eq('org_id', scopedOrgId)
+    return q.order('id')
+  })
   if (error) {
     console.error('[reorder] balances', error)
-    return NextResponse.json({ error: error.message ?? 'Failed to read stock' }, { status: 500 })
+    return NextResponse.json({ error: (error as { message?: string }).message ?? 'Failed to read stock' }, { status: 500 })
   }
 
   // Group the stock lines per organization — one tenant's stock never informs another's.
@@ -74,12 +79,12 @@ async function run(scopedOrgId: string | null) {
     return NextResponse.json({ sent: false, reason: 'No stock to check', orgs_notified: 0 })
   }
 
-  const [{ data: orgs }, { data: alerts }, { data: people }] = await Promise.all([
-    supabase.from('organizations').select('id, name').in('id', orgIds),
-    supabase.from('reorder_alerts').select('org_id, product_id, status').in('org_id', orgIds)
-      .in('status', ['open', 'ordered']),
-    supabase.from('user_profiles').select('id, org_id, email, role, is_active')
-      .in('org_id', orgIds).in('role', ['owner', 'admin', 'procurement']).eq('is_active', true),
+  const [{ rows: orgs }, { rows: alerts }, { rows: people }] = await Promise.all([
+    selectAllIn(orgIds, c => supabase.from('organizations').select('id, name').in('id', c).order('id')),
+    selectAllIn(orgIds, c => supabase.from('reorder_alerts').select('id, org_id, product_id, status').in('org_id', c)
+      .in('status', ['open', 'ordered']).order('id')),
+    selectAllIn(orgIds, c => supabase.from('user_profiles').select('id, org_id, email, role, is_active')
+      .in('org_id', c).in('role', ['owner', 'admin', 'procurement']).eq('is_active', true).order('id')),
   ])
 
   const orgName = new Map((orgs ?? []).map((o: any) => [o.id, o.name as string]))

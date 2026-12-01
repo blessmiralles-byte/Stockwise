@@ -11,7 +11,8 @@ const env = Object.fromEntries(fs.readFileSync(path.join(process.cwd(), '.env.lo
 const opts = { auth: { persistSession: false }, realtime: { transport: class NoSocket {} } }
 const sb = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, opts)
 const STATE = path.join(require('os').tmpdir(), 'stocked-roles-state.json')
-const BASE = 'http://localhost:3005'
+// BASE_URL=http://localhost:3007 node scripts/test-roles.js run  — to test another server
+const BASE = (process.env.BASE_URL || 'http://localhost:3005').replace(/\/$/, '')
 const ROLES = ['owner', 'procurement', 'operations', 'receiver', 'finance', 'viewer']
 
 async function setup() {

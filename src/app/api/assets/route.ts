@@ -4,6 +4,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth } from '@/lib/api-auth'
 import { orgToday } from '@/lib/org-timezone'
 import { toolLimitRefusal } from '@/lib/tool-limit-server'
+import { selectAll } from '@/lib/fetch-paged'
 
 const ASSET_SELECT = `
   id, asset_tag, barcode, name, description, status, serial_number,
@@ -26,15 +27,12 @@ export async function GET(req: NextRequest) {
 
   const supabase = createServiceClient()
 
-  let query = supabase
-    .from('fixed_assets')
-    .select(ASSET_SELECT)
-    .eq('org_id', auth.orgId)
-    .order('created_at', { ascending: false })
-
-  if (status) query = query.eq('status', status)
-
-  const { data, error } = await query
+  // Every tool / asset (unpaged, the list stopped at 1,000).
+  const { rows: data, error } = await selectAll(() => {
+    let query = supabase.from('fixed_assets').select(ASSET_SELECT).eq('org_id', auth.orgId)
+    if (status) query = query.eq('status', status)
+    return query.order('created_at', { ascending: false }).order('id')
+  })
   if (error) {
     console.error('[GET /api/assets]', error)
     return NextResponse.json({ error: 'Failed to fetch assets' }, { status: 500 })

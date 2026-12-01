@@ -3,6 +3,7 @@ import { findCountFreeze } from '@/lib/count-freeze-server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth, requireRole } from '@/lib/api-auth'
 import { orgToday } from '@/lib/org-timezone'
+import { selectAll } from '@/lib/fetch-paged'
 
 // GET /api/stock-counts?status=open
 export async function GET(req: NextRequest) {
@@ -129,12 +130,14 @@ export async function POST(req: NextRequest) {
     await supabase.from('stock_count_attendees').insert(attendeeRows)
   }
 
-  // Snapshot current inventory_balances at this location as system_qty
-  const { data: balances, error: balErr } = await supabase
+  // Snapshot current inventory_balances at this location as system_qty. Every
+  // item: unpaged, a location with over 1,000 items left the rest out of the count.
+  const { rows: balances, error: balErr } = await selectAll(() => supabase
     .from('inventory_balances')
-    .select('product_id, location_id, quantity')
+    .select('id, product_id, location_id, quantity')
     .eq('org_id', auth.orgId)
     .eq('location_id', location_id)
+    .order('id'))
 
   if (balErr) {
     await supabase.from('stock_counts').delete().eq('id', sc.id)

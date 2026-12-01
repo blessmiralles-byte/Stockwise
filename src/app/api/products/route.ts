@@ -4,6 +4,7 @@ import { requireAuth, requireAnyRole } from '@/lib/api-auth'
 import { generateItemCode, normaliseItemCode, validateItemCode } from '@/lib/item-code'
 import { getOrgTimeZone } from '@/lib/org-timezone'
 import { findCodeHolder, clashedField, clashMessage } from '@/lib/item-code-server'
+import { selectAll } from '@/lib/fetch-paged'
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth()
@@ -14,18 +15,21 @@ export async function GET(req: NextRequest) {
 
   const supabase = createServiceClient()
 
-  let query = supabase
+  const base = () => supabase
     .from('products')
     .select('id, sku, barcode, name, unit_of_measure, cost_method, attributes, track_expiry, reorder_point, keep_in_stock, needs_review, category:categories(id, name)')
     .eq('org_id', auth.orgId)
     .eq('is_active', true)
-    .order('name')
 
-  if (search) {
-    query = query.or(`name.ilike.%${search}%,sku.ilike.%${search}%`)
-  }
-
-  const { data, error } = await query.limit(100)
+  // A search (pickers as you type) returns the best 100 matches. Without one the
+  // caller wants the whole list (Setup → Products, count and PO pickers): every
+  // active item, paged. It used to stop at 100 whatever `?limit=` asked for.
+  const { data, error } = search
+    ? await base()
+        .or(`name.ilike.%${search}%,sku.ilike.%${search}%`)
+        .order('name').order('id')
+        .limit(100)
+    : await selectAll(() => base().order('name').order('id')).then(r => ({ data: r.rows, error: r.error }))
   if (error) {
     console.error('[GET /api/products]', error)
     return NextResponse.json({ error: 'Failed to fetch products' }, { status: 500 })

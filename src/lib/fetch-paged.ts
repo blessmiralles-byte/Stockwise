@@ -41,6 +41,52 @@ export interface PagedResult<T> {
 }
 
 /**
+ * Shorthand for the common case: `build` returns a fresh, fully filtered and
+ * ordered query (end the order with a unique column such as `id`), and every
+ * page is read. Supabase answers an unpaged select with at most 1,000 rows and
+ * no error, so any list that can grow past that must come through here.
+ *
+ *   const { rows, error } = await selectAll(() =>
+ *     supabase.from('fixed_assets').select('id, name').eq('org_id', orgId).order('id'))
+ */
+export function selectAll<T = any>(
+  build: () => { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }> },
+  opts: { pageSize?: number; maxRows?: number } = {},
+): Promise<PagedResult<T>> {
+  return fetchAllPaged<T>(
+    (from, to) => build().range(from, to) as PromiseLike<{ data: T[] | null; error: unknown }>,
+    opts,
+  )
+}
+
+/**
+ * selectAll for a query filtered by a long list of ids (`.in('org_id', ids)`).
+ * The ids travel in the request URL, and a few hundred UUIDs is past what the
+ * gateway accepts, so they are sent in chunks; each chunk is paged as usual.
+ *
+ *   const { rows } = await selectAllIn(orgIds, chunk =>
+ *     supabase.from('user_profiles').select('id, org_id').in('org_id', chunk).order('id'))
+ */
+export async function selectAllIn<T = any>(
+  ids: readonly string[],
+  build: (chunk: string[]) => { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }> },
+  opts: { chunkSize?: number; pageSize?: number; maxRows?: number } = {},
+): Promise<PagedResult<T>> {
+  const size = Math.max(1, opts.chunkSize ?? 100)
+  const rows: T[] = []
+  let truncated = false
+  const unique = [...new Set(ids)]
+  for (let i = 0; i < unique.length; i += size) {
+    const chunk = unique.slice(i, i + size)
+    const r = await selectAll<T>(() => build(chunk), opts)
+    if (r.error) return { rows, truncated, error: r.error }
+    rows.push(...r.rows)
+    truncated ||= r.truncated
+  }
+  return { rows, truncated, error: null }
+}
+
+/**
  * @param page  Runs one page of the query: `(from, to) => query.range(from, to)`.
  *              Build the query fresh or reuse it — PostgREST builders are
  *              single-shot, so build inside the callback.

@@ -3,6 +3,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAnyRole } from '@/lib/api-auth'
 import { dayInZone, isIsoDay } from '@/lib/dates'
 import { getOrgTimeZone } from '@/lib/org-timezone'
+import { selectAll } from '@/lib/fetch-paged'
 
 /**
  * GET /api/reports/assets/roll-forward?from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -53,7 +54,7 @@ export async function GET(req: NextRequest) {
   // Relevant = existed at any point up to period_end
   //   (purchased on or before period_end)
   // We load all and classify in JS.
-  const { data: assets, error: assetErr } = await supabase
+  const { rows: assets, error: assetErr } = await selectAll(() => supabase
     .from('fixed_assets')
     .select(`
       id, name, asset_tag, status,
@@ -64,7 +65,7 @@ export async function GET(req: NextRequest) {
     `)
     .eq('org_id', auth.orgId)
     .or(`purchase_date.lte.${to},purchase_date.is.null`)
-    .order('purchase_date', { ascending: true })
+    .order('purchase_date', { ascending: true }).order('id'))
 
   if (assetErr) {
     console.error('[roll-forward] assets', assetErr)
@@ -73,17 +74,19 @@ export async function GET(req: NextRequest) {
 
   // ── Load depreciation entries strictly within the period ──────────────────
   // Match runs whose period_start ≥ from AND period_end ≤ to
-  const { data: deprLog, error: deprErr } = await supabase
+  // A year of monthly runs is assets × 12 rows: well past 1,000 for a mid-size fleet.
+  const { rows: deprLog, error: deprErr } = await selectAll(() => supabase
     .from('asset_depreciation_log')
-    .select('asset_id, depreciation_amount, period_start, period_end')
+    .select('id, asset_id, depreciation_amount, period_start, period_end')
     .eq('org_id', auth.orgId)
     .gte('period_start', from)
     .lte('period_end',   to)
+    .order('id'))
 
   if (deprErr) {
     // Degrade gracefully — org_id column may not exist if multitenancy migration not yet run.
     // Report still shows cost/NBV correctly; depreciation column will show zeroes.
-    console.warn('[roll-forward] depreciation log unavailable:', deprErr.message)
+    console.warn('[roll-forward] depreciation log unavailable:', (deprErr as { message?: string }).message ?? deprErr)
   }
 
   // ── Index depreciation by asset ───────────────────────────────────────────

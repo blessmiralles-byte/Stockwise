@@ -6,6 +6,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth, requireRole } from '@/lib/api-auth'
 import { orgToday } from '@/lib/org-timezone'
 import { movementRefusal } from '@/lib/movement-errors'
+import { selectAll } from '@/lib/fetch-paged'
 import { resolveJobCode } from '@/lib/job-codes'
 import { createNotification } from '@/lib/notify'
 
@@ -23,18 +24,19 @@ export async function GET(req: NextRequest) {
 
   const supabase = createServiceClient()
 
-  let query = supabase
-    .from('inventory_balances')
-    .select(`
-      id, quantity, avg_cost, last_updated,
-      product:products(id, sku, barcode, name, unit_of_measure, cost_method, reorder_point, attributes, track_expiry, needs_review, category:categories(name)),
-      location:locations(id, name, code)
-    `)
-    .eq('org_id', auth.orgId)
-
-  if (location_id) query = query.eq('location_id', location_id)
-
-  const { data, error } = await query.order('last_updated', { ascending: false })
+  // Every stock line (unpaged, the list stopped at 1,000 and items went missing).
+  const { rows: data, error } = await selectAll(() => {
+    let query = supabase
+      .from('inventory_balances')
+      .select(`
+        id, quantity, avg_cost, last_updated,
+        product:products(id, sku, barcode, name, unit_of_measure, cost_method, reorder_point, attributes, track_expiry, needs_review, category:categories(name)),
+        location:locations(id, name, code)
+      `)
+      .eq('org_id', auth.orgId)
+    if (location_id) query = query.eq('location_id', location_id)
+    return query.order('last_updated', { ascending: false }).order('id')
+  })
 
   if (error) {
     console.error('[GET /api/inventory]', error)

@@ -1,4 +1,5 @@
 import { createServiceClient } from '@/lib/supabase/service'
+import { selectAll } from '@/lib/fetch-paged'
 
 /**
  * Fetch a supplier's still-open POs (with their lines), earliest first.
@@ -15,7 +16,7 @@ export async function fetchOpenSupplierPOs(
   orgId: string,
   supplierId: string,
 ): Promise<any[]> {
-  const { data } = await supabase
+  const { rows } = await selectAll(() => supabase
     .from('purchase_orders')
     .select(`
       id, po_number, order_date, created_at,
@@ -26,6 +27,7 @@ export async function fetchOpenSupplierPOs(
     .in('status', ['approved', 'sent', 'partial'])
     .order('order_date', { ascending: true, nullsFirst: false })
     .order('created_at', { ascending: true })
+    .order('id'))
 
-  return data ?? []
+  return rows
 }

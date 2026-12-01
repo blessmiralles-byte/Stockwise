@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { dayRangeInZone, isIsoDay } from '@/lib/dates'
 import { getOrgTimeZone } from '@/lib/org-timezone'
+import { selectAll } from '@/lib/fetch-paged'
 import { apiKeyFromHeader } from '@/lib/api-keys'
 import { authenticateApiKey } from '@/lib/api-keys-server'
 import { requireAuth } from '@/lib/api-auth'
@@ -205,11 +206,12 @@ export async function GET(req: NextRequest) {
   // at status change); recorded sale proceeds go to Undeposited Funds against
   // Gain/Loss on Asset Disposal, whose net balance is the gain or loss.
   if (inc('asset_disposal')) {
-    const { data: assets } = await supabase
+    const { rows: assets } = await selectAll(() => supabase
       .from('fixed_assets')
       .select('id, asset_tag, name, status, purchase_cost, current_value, sale_price, disposed_at, retired_at, sold_at, category:categories(name)')
       .eq('org_id', orgId)
       .in('status', ['disposed', 'retired', 'sold'])
+      .order('id'))
 
     for (const a of (assets ?? []) as any[]) {
       const when = a.disposed_at ?? a.retired_at ?? a.sold_at

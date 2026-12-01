@@ -3,6 +3,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAnyRole } from '@/lib/api-auth'
 import { logAudit } from '@/lib/audit'
 import { movementRefusal } from '@/lib/movement-errors'
+import { selectAll } from '@/lib/fetch-paged'
 
 /**
  * POST /api/stock-counts/:id/approve
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const { data: sc, error: scErr } = await supabase
     .from('stock_counts')
-    .select(`*, lines:stock_count_lines(*)`)
+    .select('*')
     .eq('id', id)
     .eq('org_id', auth.orgId)
     .single()
@@ -54,19 +55,35 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     soleApprover = true
   }
 
-  const lines = (sc.lines ?? []) as any[]
+  // Every line of the count, read directly and paged (a big count has well
+  // over 1,000 lines).
+  const { rows: lines, error: linesErr } = await selectAll(() => supabase
+    .from('stock_count_lines')
+    .select('*')
+    .eq('stock_count_id', id)
+    .order('id'))
+  if (linesErr) {
+    console.error('[stock-counts/approve] lines', linesErr)
+    return NextResponse.json({ error: 'Could not read the count lines. Nothing was posted; please try again.' }, { status: 500 })
+  }
   const variantLines = lines.filter((l: any) => l.counted_qty !== null && Number(l.variance) !== 0)
 
   // Adjustments are posted one at a time. If one fails the count stays in
   // review, and approving again used to post the earlier ones a second time —
   // doubling them. So find what this count has already posted and skip it.
-  const { data: posted } = await supabase
+  // This must see every posted row, and if it can't be read we stop.
+  const { rows: posted, error: postedErr } = await selectAll(() => supabase
     .from('inventory_transactions')
-    .select('product_id, to_location_id, from_location_id')
+    .select('id, product_id, to_location_id, from_location_id')
     .eq('org_id', auth.orgId)
     .eq('transaction_type', 'adjustment')
     .eq('reference_no', sc.count_number)
-  const done = new Set((posted ?? []).map((t: any) => `${t.product_id}|${t.to_location_id ?? t.from_location_id}`))
+    .order('id'))
+  if (postedErr) {
+    console.error('[stock-counts/approve] posted check', postedErr)
+    return NextResponse.json({ error: 'Could not check what this count already posted. Nothing was posted; please try again.' }, { status: 500 })
+  }
+  const done = new Set(posted.map((t: any) => `${t.product_id}|${t.to_location_id ?? t.from_location_id}`))
 
   const errors: string[] = []
 

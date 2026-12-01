@@ -3,6 +3,11 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { requireAuth } from '@/lib/api-auth'
 import { todayInZone, addDays } from '@/lib/dates'
 import { getOrgTimeZone } from '@/lib/org-timezone'
+import { selectAll } from '@/lib/fetch-paged'
+
+/** selectAll in the { data, error } shape the Promise.all below destructures. */
+const allRows = (build: Parameters<typeof selectAll>[0]) =>
+  selectAll(build).then(r => ({ data: r.rows as any[], error: r.error }))
 
 export async function GET() {
   const auth = await requireAuth()
@@ -27,10 +32,12 @@ export async function GET() {
     { data: expiringWarranties },
     { data: overdueMaintenanceRaw },
   ] = await Promise.all([
-    supabase
+    // Stock value and low-stock counts need every balance, not the first 1,000.
+    allRows(() => supabase
       .from('inventory_balances')
-      .select('quantity, avg_cost, product:products(reorder_point)')
-      .eq('org_id', auth.orgId),
+      .select('id, quantity, avg_cost, product:products(reorder_point)')
+      .eq('org_id', auth.orgId)
+      .order('id')),
 
     supabase
       .from('products')
@@ -38,10 +45,11 @@ export async function GET() {
       .eq('org_id', auth.orgId)
       .eq('is_active', true),
 
-    supabase
+    allRows(() => supabase
       .from('fixed_assets')
       .select('id, status')
-      .eq('org_id', auth.orgId),
+      .eq('org_id', auth.orgId)
+      .order('id')),
 
     supabase
       .from('inventory_transactions')

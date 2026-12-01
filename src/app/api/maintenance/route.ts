@@ -6,6 +6,7 @@ import { requireAuth } from '@/lib/api-auth'
 import { orgToday } from '@/lib/org-timezone'
 import { isRecurrence } from '@/lib/maintenance-recurrence'
 import { isScheduleKind, producesCertificate } from '@/lib/asset-compliance'
+import { selectAll } from '@/lib/fetch-paged'
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth()
@@ -18,24 +19,25 @@ export async function GET(req: NextRequest) {
 
   const supabase = createServiceClient()
 
-  let query = supabase
-    .from('maintenance_schedules')
-    .select(`
-      id, kind, certificate_no, certified_until,
-      title, description, scheduled_date, completed_date, completed_at,
-      status, notify_days_before, cost, performed_by, notes, created_at,
-      recurrence_every, recurrence_unit,
-      asset:fixed_assets(id, asset_tag, name, status),
-      signed_off_by:user_profiles!completed_by(id, full_name, email)
-    `)
-    .eq('org_id', auth.orgId)
-    .order('scheduled_date', { ascending: true })
-
-  if (status)  query = query.eq('status', status)
-  if (assetId) query = query.eq('asset_id', assetId)
-  if (kind)    query = query.eq('kind', kind)
-
-  const { data, error } = await query
+  // Every matching schedule: the list and the Tool Compliance report both read
+  // it, and unpaged it stopped at 1,000.
+  const { rows: data, error } = await selectAll(() => {
+    let query = supabase
+      .from('maintenance_schedules')
+      .select(`
+        id, kind, certificate_no, certified_until,
+        title, description, scheduled_date, completed_date, completed_at,
+        status, notify_days_before, cost, performed_by, notes, created_at,
+        recurrence_every, recurrence_unit,
+        asset:fixed_assets(id, asset_tag, name, status),
+        signed_off_by:user_profiles!completed_by(id, full_name, email)
+      `)
+      .eq('org_id', auth.orgId)
+    if (status)  query = query.eq('status', status)
+    if (assetId) query = query.eq('asset_id', assetId)
+    if (kind)    query = query.eq('kind', kind)
+    return query.order('scheduled_date', { ascending: true }).order('id')
+  })
   if (error) {
     console.error('[GET /api/maintenance]', error)
     return NextResponse.json({ error: 'Failed to fetch maintenance schedules' }, { status: 500 })
