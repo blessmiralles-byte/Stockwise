@@ -507,7 +507,17 @@ Original brief:
 > count with a shortage → approve. Assert balances and report totals after each step, and
 > always purge the company at the end, even on failure.
 
-## Step 7 — Mobile app
+## Step 7 — Mobile app — code DONE 2026-12-02, phone test waiting on the owner
+
+Mobile `579d51b` (stocked-mobile): Return from Job / Return to Vendor on the Log screen, two
+home quick actions, labels in Recent Activity, quantities signed by direction; eas.json
+`preview` now builds an installable APK. Web field page `5aef04e`: the same two types, plus two
+existing bugs fixed (quantity + button off-screen at 375px; "Log Another" stuck on "Saving…").
+Field page checked in the browser against a throwaway local company. The phone app was
+type-checked and bundled (`npx expo export --platform android`) but not run, since it signs in
+against the live database. EAS preview build 5789c121 (see expo.dev, project stocked-mobile).
+
+Original brief:
 
 > In `C:\dev\stocked-mobile`: add the two return types to `app/(tabs)/log.tsx` (they post to
 > `/api/returns`, see the web screen for the fields) and add labels for `return` and
