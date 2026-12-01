@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllPaged } from '@/lib/fetch-paged'
-import type { Po, Receipt } from '@/lib/procurement-reports'
+import type { Po, Receipt, VendorReturn } from '@/lib/procurement-reports'
 import { addDays, dayRangeInZone, isIsoDay, todayInZone } from '@/lib/dates'
 
 /**
@@ -46,6 +46,41 @@ export async function loadPurchaseOrders(
     if (opts.createdTo)        q = q.lte('created_at', opts.createdTo)
     return q.order('created_at', { ascending: false }).order('id').range(from, to) as any
   })
+}
+
+/**
+ * Goods sent back to the vendor against these purchase orders. A return made
+ * with no order picked has no vendor to charge it to, so it is not here.
+ */
+export async function loadVendorReturns(
+  supabase: SupabaseClient,
+  orgId: string,
+  pos: Po[],
+  since: string,
+): Promise<VendorReturn[]> {
+  const byNumber = new Map(pos.map(p => [p.po_number, p.id]))
+  const wanted   = new Set(pos.map(p => p.id))
+  if (wanted.size === 0) return []
+
+  const { rows } = await fetchAllPaged<{ related_po_id: string | null; reference_no: string | null; quantity: number; unit_cost: number | null }>((from, to) =>
+    supabase
+      .from('inventory_transactions')
+      .select('related_po_id, reference_no, quantity, unit_cost')
+      .eq('org_id', orgId)
+      .eq('transaction_type', 'vendor_return')
+      .eq('status', 'posted')
+      .gte('created_at', since)
+      .order('id')
+      .range(from, to))
+
+  const out: VendorReturn[] = []
+  for (const r of rows) {
+    const poId = r.related_po_id ?? (r.reference_no ? byNumber.get(r.reference_no) : undefined)
+    if (!poId || !wanted.has(poId)) continue
+    const quantity = Math.abs(Number(r.quantity)) || 0
+    out.push({ po_id: poId, quantity, value: quantity * (Number(r.unit_cost) || 0) })
+  }
+  return out
 }
 
 /**

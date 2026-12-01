@@ -139,6 +139,46 @@ describe('vendor performance', () => {
     const [r] = vendorPerformance([po({ id: 'x', status: 'received', lines: [line(5, 5)] })], new Map(), TODAY)
     expect(r).toMatchObject({ on_time: 1, late: 0 })
   })
+
+  describe('returns to the vendor', () => {
+    // 20 delivered at 10, 2 sent back for credit: the line now reads 18/18, value 180 kept, 20 returned.
+    const pos = [
+      po({ id: 'a', status: 'received', lines: [line(18, 18)] }),
+      po({ id: 'b', status: 'received', lines: [line(10, 10)], supplier: BOLT }),
+    ]
+    const returns = [{ po_id: 'a', quantity: 2, value: 20 }]
+
+    it('counts them against the vendor whose order they came in on', () => {
+      const rows = vendorPerformance(pos, new Map(), TODAY, returns)
+      const acme = rows.find(r => r.vendor === 'Acme Supply')!
+      const bolt = rows.find(r => r.vendor === 'Bolt & Co')!
+      expect(acme).toMatchObject({ returns: 1, returned_qty: 2, returned_value: 20 })
+      expect(bolt).toMatchObject({ returns: 0, returned_value: 0 })
+    })
+
+    it('rates them against what was delivered, including what went back', () => {
+      const acme = vendorPerformance(pos, new Map(), TODAY, returns).find(r => r.vendor === 'Acme Supply')!
+      expect(acme.return_rate_pct).toBe(10)   // 20 of 200 delivered
+    })
+
+    it('adds up several returns on one order', () => {
+      const acme = vendorPerformance(pos, new Map(), TODAY, [...returns, { po_id: 'a', quantity: 1, value: 10 }])
+        .find(r => r.vendor === 'Acme Supply')!
+      expect(acme).toMatchObject({ returns: 2, returned_qty: 3, returned_value: 30 })
+    })
+
+    it('ignores a return on an order that is not in the report', () => {
+      const acme = vendorPerformance(pos, new Map(), TODAY, [{ po_id: 'elsewhere', quantity: 5, value: 50 }])
+        .find(r => r.vendor === 'Acme Supply')!
+      expect(acme.returns).toBe(0)
+      expect(acme.return_rate_pct).toBe(0)
+    })
+
+    it('has no return rate when nothing was delivered', () => {
+      const [r] = vendorPerformance([po({ id: 'z', lines: [line(10, 0)] })], new Map(), TODAY)
+      expect(r.return_rate_pct).toBe(null)
+    })
+  })
 })
 
 describe('purchase spend', () => {

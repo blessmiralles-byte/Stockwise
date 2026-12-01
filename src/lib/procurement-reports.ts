@@ -128,7 +128,16 @@ export interface VendorRow {
   quoted_lead_days: number | null
   /** Placed, past their date, still not fully in. */
   overdue_open: number
+  /** Goods sent back against this vendor's orders. */
+  returns: number
+  returned_qty: number
+  returned_value: number
+  /** Share of what was delivered (by value) that went back. Null with nothing delivered. */
+  return_rate_pct: number | null
 }
+
+/** One return to the vendor, tied to the purchase order the goods came in on. */
+export interface VendorReturn { po_id: string; quantity: number; value: number }
 
 /** Orders that count toward a vendor's record: placed with them, not cancelled or still a draft. */
 const PLACED = new Set(['approved', 'sent', 'partial', 'received'])
@@ -137,9 +146,17 @@ export function vendorPerformance(
   pos: Po[],
   receipts: Map<string, Receipt>,
   today: string | Date,
+  returns: VendorReturn[] = [],
 ): VendorRow[] {
   type Acc = VendorRow & { _dueQty: number; _dueGot: number; _leadSum: number; _leadN: number }
   const byVendor = new Map<string, Acc>()
+
+  const returnsByPo = new Map<string, { n: number; qty: number; value: number }>()
+  for (const r of returns) {
+    const a = returnsByPo.get(r.po_id) ?? { n: 0, qty: 0, value: 0 }
+    a.n++; a.qty += num(r.quantity); a.value += num(r.value)
+    returnsByPo.set(r.po_id, a)
+  }
 
   for (const po of pos) {
     if (!PLACED.has(po.status) || !po.supplier) continue
@@ -148,6 +165,7 @@ export function vendorPerformance(
       orders: 0, ordered_value: 0, received_value: 0,
       fill_rate_pct: null, on_time_pct: null, on_time: 0, late: 0,
       avg_lead_days: null, quoted_lead_days: po.supplier.lead_time_days ?? null, overdue_open: 0,
+      returns: 0, returned_qty: 0, returned_value: 0, return_rate_pct: null,
       _dueQty: 0, _dueGot: 0, _leadSum: 0, _leadN: 0,
     }
     byVendor.set(po.supplier.id, v)
@@ -165,6 +183,9 @@ export function vendorPerformance(
 
     // Fill rate only judges orders that should have arrived by now.
     if (isDue) { v._dueQty += ordered; v._dueGot += got }
+
+    const ret = returnsByPo.get(po.id)
+    if (ret) { v.returns += ret.n; v.returned_qty += ret.qty; v.returned_value += ret.value }
 
     const r = receipts.get(po.id)
     if (r) { v._leadSum += Math.max(0, daysBetween(orderedOn(po), r.first)); v._leadN++ }
@@ -190,6 +211,12 @@ export function vendorPerformance(
     fill_rate_pct:  _dueQty > 0 ? Math.round((_dueGot / _dueQty) * 100) : null,
     on_time_pct:    v.on_time + v.late > 0 ? Math.round((v.on_time / (v.on_time + v.late)) * 100) : null,
     avg_lead_days:  _leadN > 0 ? Math.round((_leadSum / _leadN) * 10) / 10 : null,
+    returned_value: round2(v.returned_value),
+    // A return lowers the order line's received quantity, so what was
+    // delivered is what is still received plus what went back.
+    return_rate_pct: v.received_value + v.returned_value > 0
+      ? Math.round((v.returned_value / (v.received_value + v.returned_value)) * 1000) / 10
+      : null,
   })).sort((a, b) => b.ordered_value - a.ordered_value)
 }
 

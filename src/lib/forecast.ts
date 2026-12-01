@@ -82,6 +82,45 @@ export interface ForecastResult {
   weekly_balance: { date: string; balance: number }[]
 }
 
+/**
+ * Net usage by day from issues and job returns.
+ *
+ * Material that comes back from a job was never used, so a return takes away
+ * from usage. A day can end up negative (8 back on Tuesday from 10 issued on
+ * Monday); the forecast reads every day as a positive amount, so a negative
+ * day is taken off the days before it, newest first, until it is used up.
+ * The total is then right and no day is below zero. A return of material
+ * issued before the window has nothing in the window to come off, and is
+ * dropped rather than allowed to wipe out usage that did happen.
+ */
+export function netUsageByDay(
+  movements: { transaction_type: string; quantity: unknown; created_at: string }[],
+): Record<string, number> {
+  const signed: Record<string, number> = {}
+  for (const m of movements) {
+    const q = Math.abs(Number(m.quantity)) || 0
+    if (!q) continue
+    const day = String(m.created_at).slice(0, 10)
+    signed[day] = (signed[day] ?? 0) + (m.transaction_type === 'return' ? -q : q)
+  }
+
+  const days = Object.keys(signed).sort()
+  for (let i = 0; i < days.length; i++) {
+    let owed = -signed[days[i]]
+    if (owed <= 0) continue
+    signed[days[i]] = 0
+    for (let j = i - 1; j >= 0 && owed > 0; j--) {
+      const take = Math.min(signed[days[j]], owed)
+      signed[days[j]] -= take
+      owed -= take
+    }
+  }
+
+  const out: Record<string, number> = {}
+  for (const d of days) if (signed[d] > 0) out[d] = signed[d]
+  return out
+}
+
 /** Usage summed into whole weeks, oldest first, ending today. Partial leading days are dropped. */
 export function weeklyUsage(usageByDay: Record<string, number>, daysBack: number, today: string): number[] {
   const weeks = Math.floor(daysBack / 7)

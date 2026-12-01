@@ -4,7 +4,8 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { fetchAllPaged } from '@/lib/fetch-paged'
 import { requireAuth } from '@/lib/api-auth'
 import { orgToday } from '@/lib/org-timezone'
-import { forecastItem } from '@/lib/forecast'
+import { forecastItem, netUsageByDay } from '@/lib/forecast'
+import { JOB_COST_TYPES } from '@/lib/stock-direction'
 
 /**
  * GET /api/forecasting
@@ -46,7 +47,9 @@ export async function GET(req: NextRequest) {
       .from('inventory_transactions')
       .select('product_id, quantity, transaction_type, created_at')
       .eq('org_id', auth.orgId)
-      .in('transaction_type', ['consumption', 'sale'])
+      // Issues, less what came back from jobs unused (lib/forecast netUsageByDay).
+      .in('transaction_type', JOB_COST_TYPES)
+      .eq('status', 'posted')
       .gte('created_at', startDate.toISOString())
       .order('id')
       .range(from, to))
@@ -56,13 +59,15 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Failed to fetch transaction history' }, { status: 500 })
   }
 
+  const byProduct: Record<string, any[]> = {}
+  for (const t of txns ?? []) (byProduct[t.product_id] ??= []).push(t)
+
   const usage: Record<string, { byDay: Record<string, number>; total: number }> = {}
-  for (const t of txns ?? []) {
-    const u = (usage[t.product_id] ??= { byDay: {}, total: 0 })
-    const day = String(t.created_at).slice(0, 10)
-    const qty = Math.abs(Number(t.quantity))
-    u.byDay[day] = (u.byDay[day] ?? 0) + qty
-    u.total += qty
+  for (const [pid, list] of Object.entries(byProduct)) {
+    const byDay = netUsageByDay(list)
+    const total = Object.values(byDay).reduce((s, q) => s + q, 0)
+    // Everything issued came back: nothing was used, so nothing to forecast.
+    if (total > 0) usage[pid] = { byDay, total }
   }
 
   const productIds = Object.keys(usage)

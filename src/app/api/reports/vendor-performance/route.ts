@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { requireAnyRole } from '@/lib/api-auth'
-import { loadPurchaseOrders, loadReceiptDates, parseRange } from '@/lib/report-data'
+import { loadPurchaseOrders, loadReceiptDates, loadVendorReturns, parseRange } from '@/lib/report-data'
 import { getOrgTimeZone } from '@/lib/org-timezone'
 import { vendorPerformance } from '@/lib/procurement-reports'
 
@@ -29,10 +29,13 @@ export async function GET(req: NextRequest) {
   }
 
   // Deliveries can only follow their order, so the period start is early enough.
-  const receipts = await loadReceiptDates(supabase, auth.orgId, pos, range.fromTs)
+  const [receipts, returns] = await Promise.all([
+    loadReceiptDates(supabase, auth.orgId, pos, range.fromTs),
+    loadVendorReturns(supabase, auth.orgId, pos, range.fromTs),
+  ])
 
   return NextResponse.json({
-    data: vendorPerformance(pos, receipts, new Date()),
+    data: vendorPerformance(pos, receipts, new Date(), returns),
     meta: { from: range.from, to: range.to, orders: pos.length },
     truncated: truncated || undefined,
   })

@@ -1,5 +1,45 @@
 import { describe, it, expect } from 'vitest'
-import { weeklyUsage, smooth, trendOf, forecastItem, type ForecastInput } from '@/lib/forecast'
+import { weeklyUsage, smooth, trendOf, forecastItem, netUsageByDay, type ForecastInput } from '@/lib/forecast'
+
+describe('usage net of job returns', () => {
+  const mv = (transaction_type: string, quantity: number, day: string) => ({ transaction_type, quantity, created_at: `${day}T09:00:00Z` })
+
+  it('takes a same-day return off that day', () => {
+    expect(netUsageByDay([mv('consumption', 10, '2026-11-02'), mv('return', 3, '2026-11-02')])).toEqual({ '2026-11-02': 7 })
+  })
+
+  it('takes a later return off the days before it, newest first', () => {
+    const u = netUsageByDay([
+      mv('consumption', 4, '2026-11-01'),
+      mv('consumption', 5, '2026-11-02'),
+      mv('return', 8, '2026-11-03'),
+    ])
+    // 8 back: 5 off the 2nd, then 3 off the 1st. Total used 9 − 8 = 1.
+    expect(u).toEqual({ '2026-11-01': 1 })
+  })
+
+  it('never leaves a day below zero, and keeps later usage', () => {
+    const u = netUsageByDay([
+      mv('consumption', 6, '2026-11-01'),
+      mv('return', 2, '2026-11-02'),
+      mv('sale', 4, '2026-11-03'),
+    ])
+    expect(u).toEqual({ '2026-11-01': 4, '2026-11-03': 4 })
+    expect(Object.values(u).every(q => q > 0)).toBe(true)
+  })
+
+  it('drops a return of material issued before the window', () => {
+    expect(netUsageByDay([mv('return', 5, '2026-11-01'), mv('consumption', 3, '2026-11-02')])).toEqual({ '2026-11-02': 3 })
+  })
+
+  it('is empty when everything issued came back', () => {
+    expect(netUsageByDay([mv('consumption', 5, '2026-11-01'), mv('return', 5, '2026-11-04')])).toEqual({})
+  })
+
+  it('reads quantities by size, whatever their sign', () => {
+    expect(netUsageByDay([mv('consumption', -6, '2026-11-01'), mv('return', -2, '2026-11-01')])).toEqual({ '2026-11-01': 4 })
+  })
+})
 
 const TODAY = '2026-11-10'
 const dayOffset = (n: number) => new Date(Date.parse(TODAY + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10)

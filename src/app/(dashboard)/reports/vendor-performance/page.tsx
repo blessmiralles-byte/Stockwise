@@ -20,8 +20,8 @@ export default function VendorPerformanceReport() {
   const buildSheets = () => [{
     name: 'Vendor performance',
     rows: [
-      ['Vendor', 'Orders', 'Ordered value', 'Received value', 'On time %', 'On time', 'Late', 'Fill rate %', 'Avg lead days', 'Quoted lead days', 'Overdue now'],
-      ...rows.map(r => [r.vendor, r.orders, r.ordered_value, r.received_value, r.on_time_pct ?? '', r.on_time, r.late, r.fill_rate_pct ?? '', r.avg_lead_days ?? '', r.quoted_lead_days ?? '', r.overdue_open]),
+      ['Vendor', 'Orders', 'Ordered value', 'Received value', 'On time %', 'On time', 'Late', 'Fill rate %', 'Avg lead days', 'Quoted lead days', 'Overdue now', 'Returns', 'Returned qty', 'Returned value', 'Return rate %'],
+      ...rows.map(r => [r.vendor, r.orders, r.ordered_value, r.received_value, r.on_time_pct ?? '', r.on_time, r.late, r.fill_rate_pct ?? '', r.avg_lead_days ?? '', r.quoted_lead_days ?? '', r.overdue_open, r.returns, r.returned_qty, r.returned_value, r.return_rate_pct ?? '']),
     ],
     notes: [`Vendor performance — orders raised ${range.from} to ${range.to}`],
   }]
@@ -43,7 +43,7 @@ export default function VendorPerformanceReport() {
             <thead>
               <tr className="border-b border-slate-100">
                 <th className={th}>Vendor</th><th className={thR}>Orders</th><th className={thR}>Ordered</th>
-                <th className={thR}>On time</th><th className={thR}>Fill rate</th><th className={thR}>Lead time</th><th className={thR}>Overdue now</th>
+                <th className={thR}>On time</th><th className={thR}>Fill rate</th><th className={thR}>Lead time</th><th className={thR}>Overdue now</th><th className={thR}>Returned</th>
               </tr>
             </thead>
             <tbody>
@@ -68,6 +68,15 @@ export default function VendorPerformanceReport() {
                     <td className={tdR}>
                       {r.overdue_open > 0 ? <span className="font-semibold text-red-600">{r.overdue_open}</span> : <span className="text-slate-300">—</span>}
                     </td>
+                    <td className={tdR}>
+                      {r.returns > 0 ? (
+                        <>
+                          {/* 5% and over of deliveries sent back is worth a word with the vendor. */}
+                          <span className={`font-semibold ${(r.return_rate_pct ?? 0) >= 5 ? 'text-red-600' : 'text-amber-600'}`}>{pct(r.return_rate_pct)}</span>
+                          <p className="text-xs text-slate-400">{r.returns} return{r.returns > 1 ? 's' : ''} · {money(r.returned_value)}</p>
+                        </>
+                      ) : <span className="text-slate-300">—</span>}
+                    </td>
                   </tr>
                 )
               })}
@@ -78,7 +87,8 @@ export default function VendorPerformanceReport() {
         <p className="text-xs text-slate-400">
           On time counts orders that arrived in full by their expected date, against all orders that are in or overdue;
           an order with no expected date can&apos;t be judged. Fill rate is how much of what was due actually arrived.
-          Lead time runs from the order to the first delivery.
+          Lead time runs from the order to the first delivery. Returned is the share of what was delivered (by value)
+          that was sent back against the vendor&apos;s orders; returns made without picking an order aren&apos;t counted.
         </p>
       </div>
     </div>

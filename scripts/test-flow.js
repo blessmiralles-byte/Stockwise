@@ -11,7 +11,8 @@
 //   → approve the count
 //
 // After each step it checks the stock on hand per location, and at the end the
-// ledger, the valuation report and the journal. The company is always purged,
+// ledger, the valuation report, the journal, the demand forecast (net of the job
+// return) and vendor performance (the vendor return). The company is always purged,
 // even when a step fails.
 const fs = require('fs'), path = require('path'), crypto = require('crypto')
 const { createClient } = require(path.join(process.cwd(), 'node_modules', '@supabase', 'supabase-js'))
@@ -239,6 +240,19 @@ let P, V, LOC = {}
       ok(j.s === 200, `journal opens (${j.s})`)
       const d = Math.round((j.b?.total_debit ?? NaN) * 100), c = Math.round((j.b?.total_credit ?? NaN) * 100)
       ok(d === c && d > 0, `journal balances: debit ${j.b?.total_debit}, credit ${j.b?.total_credit}`)
+    }
+    {
+      const f = await call('owner', 'GET', '/api/forecasting?days_back=30')
+      const row = f.b?.data?.find(r => r.product?.id === P)
+      ok(f.s === 200, `forecast opens (${f.s})`)
+      ok(row?.total_consumed === 5, `forecast uses 8 issued less 3 returned = 5 (${row?.total_consumed})`)
+    }
+    {
+      const v = await call('owner', 'GET', `/api/reports/vendor-performance?from=${from}&to=${to}`)
+      const row = v.b?.data?.find(r => r.vendor_id === V)
+      ok(v.s === 200, `vendor performance opens (${v.s})`)
+      ok(row?.returns === 1 && row?.returned_value === 20, `vendor shows 1 return worth 20 (${row?.returns}, ${row?.returned_value})`)
+      ok(row?.return_rate_pct === 10, `return rate 20 of 200 delivered = 10% (${row?.return_rate_pct})`)
     }
   } catch (e) {
     console.log('\nERROR', e.message); fails++
