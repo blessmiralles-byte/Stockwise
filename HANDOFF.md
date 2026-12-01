@@ -461,7 +461,24 @@ variants ($25/mo and $250/yr standard; $20/mo and $200/yr ASEAN) and set
 > ledger pages through the whole history (`lib/ledger.ts` + `fetchAllPaged`), returns the newest
 > 1,000 rows plus totals overall and per type; live before/after with
 > `node scripts/test-ledger.js <url>` (1,200 movements: before, top row #500 and balance 500;
-> after, top row #1200, balance 800, 8/8). 5.5 next.
+> after, top row #1200, balance 800, 8/8). **5.5 DONE** (`d3efaf1` + `2bd0766`): Supabase caps an
+> unpaged select at 1,000 rows with no error (measured). `lib/fetch-paged` gained `selectAll()` and
+> `selectAllIn()` (chunks long id lists). Paged ~35 reads: journals, roll-forward, depreciation run
+> (also batched: 1,100 assets in 12s local / 51s live instead of a 300s timeout that left 975
+> posted), dashboard, stock/batches/items (items `?limit=` was ignored: always 100)/tools lists,
+> locations, stock counts (snapshot, lines, approve), reorder, payables (was 200), tools out (was
+> 200), requisitions, POs, maintenance, account export (was 1,000 per table), approval trails,
+> JobLedger feeds (latest PO price was arbitrary), admin metrics, and ALL five nightly jobs (they
+> read across every company and stopped at 1,000 rows platform-wide). Guard:
+> `tests/paged-selects.test.ts` (normalises CRLF: the first version passed on Windows and failed
+> the Vercel build). Live before/after: `node scripts/test-paging.js <url>` (1,100 of everything):
+> 11 FAILED before, 13/13 after. `BASE_URL=… node scripts/test-roles.js run` now takes a server.
+>
+> **Found while measuring (owner decision):** Vercel functions run in `iad1` (Washington) and one
+> DB query adds ~0.28s, so Supabase is in another continent (likely Singapore). Every request pays
+> that per query. Fix = `"regions": ["<region next to Supabase>"]` in `vercel.json` once the owner
+> confirms the Supabase region (Project Settings → General). If it is not US, the privacy policy's
+> "Supabase — US (AWS)" row is wrong too; Upstash (us-east-1) would then be best recreated there.
 >
 > 4. `src/app/api/inventory/ledger/route.ts` reads only the first 500 rows, oldest first, so the
 >    running balance is wrong for a busy item. Page it with `src/lib/fetch-paged.ts`.
