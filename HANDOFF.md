@@ -525,8 +525,22 @@ Original brief:
 > `src/app/(field)/field/log/page.tsx`. Then produce a new Android build with EAS.
 
 Owner task: install the build on a phone and run receive, issue, return, tool check-out and check-in.
+APK (build 5789c121, finished 2026-12-02):
+https://expo.dev/artifacts/eas/u8N8BDyB2aVxc3Gpsqx9IETKKtY7pecdXr_I6pXn6UM.apk
 
-## Step 8 — Smaller follow-ups (any order)
+## Step 8 — Smaller follow-ups — code DONE 2026-12-02
+
+- Forecasting nets job returns (`371b689`): lib/forecast `netUsageByDay`; also stopped counting drafts.
+- Vendor performance counts returns per vendor, with a return rate (`371b689`).
+  `npm run test:flow` now checks both (56 checks).
+- In-app Cancel / Resume subscription in Settings → Billing (`0b5f61c`), /api/billing/subscription.
+  Guards checked locally; **the real cancel/resume still needs a test-mode subscription (Step 4).**
+- Photos on tools (`3d526be`): one per asset, private bucket `tool-photos`, signed links.
+  **Owner: run `scripts/migrate-tool-photos.sql`**, then `node scripts/test-tool-photos.js <url>`
+  and `node scripts/test-rls.js`. Phone app has no photo screen yet.
+- Notification emails arriving: owner check (same as A5).
+
+Original list:
 
 - Forecasting (`src/app/api/forecasting/route.ts`) counts gross issues; subtract job returns.
 - Vendor performance report (`src/lib/procurement-reports.ts`) should count returns per vendor.
