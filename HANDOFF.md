@@ -536,8 +536,10 @@ https://expo.dev/artifacts/eas/u8N8BDyB2aVxc3Gpsqx9IETKKtY7pecdXr_I6pXn6UM.apk
 - In-app Cancel / Resume subscription in Settings → Billing (`0b5f61c`), /api/billing/subscription.
   Guards checked locally; **the real cancel/resume still needs a test-mode subscription (Step 4).**
 - Photos on tools (`3d526be`): one per asset, private bucket `tool-photos`, signed links.
-  **Owner: run `scripts/migrate-tool-photos.sql`**, then `node scripts/test-tool-photos.js <url>`
-  and `node scripts/test-rls.js`. Phone app has no photo screen yet.
+  Migration run by the owner 2026-12-02. Verified: `node scripts/test-tool-photos.js https://www.stocked.tech`
+  12/12, test-rls ALL PASSED, bucket refuses direct customer access (download/list/upload/delete/
+  sign/public URL), and the screen (add via dialog, 3000×2000 shrunk to a 1600×1067 JPEG of 23 KB,
+  remove). Phone app has no photo screen yet.
 - Notification emails arriving: owner check (same as A5).
 
 Original list:
