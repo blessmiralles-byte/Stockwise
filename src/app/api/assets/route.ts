@@ -5,6 +5,7 @@ import { requireAuth } from '@/lib/api-auth'
 import { orgToday } from '@/lib/org-timezone'
 import { toolLimitRefusal } from '@/lib/tool-limit-server'
 import { selectAll } from '@/lib/fetch-paged'
+import { loadPhotoPaths, signPhotos } from '@/lib/tool-photos'
 
 const ASSET_SELECT = `
   id, asset_tag, barcode, name, description, status, serial_number,
@@ -38,7 +39,16 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Failed to fetch assets' }, { status: 500 })
   }
 
-  return NextResponse.json({ data: data ?? [], count: data?.length ?? 0 })
+  // Photos are read apart from the list, so the list still works before
+  // scripts/migrate-tool-photos.sql has been run (lib/tool-photos).
+  const paths = await loadPhotoPaths(supabase, auth.orgId)
+  const links = await signPhotos(supabase, [...paths.values()])
+  const withPhotos = (data ?? []).map((a: any) => {
+    const p = paths.get(a.id)
+    return { ...a, photo_url: p ? links.get(p) ?? null : null }
+  })
+
+  return NextResponse.json({ data: withPhotos, count: withPhotos.length })
 }
 
 // POST /api/assets — create a new fixed asset

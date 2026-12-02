@@ -18,7 +18,8 @@ const csp = [
   // inline print script. 'unsafe-eval' only for the dev server's hot reload.
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  // Supabase: signed links to tool photos (lib/tool-photos).
+  `img-src 'self' data: blob: ${supabaseOrigin}`,
   "font-src 'self' data:",
   `connect-src 'self' ${supabaseOrigin} ${supabaseWs} https://*.sentry.io${isDev ? ' ws: http://localhost:*' : ''}`.replace(/\s+/g, ' ').trim(),
   "media-src 'self' blob:",          // camera preview in the barcode scanner

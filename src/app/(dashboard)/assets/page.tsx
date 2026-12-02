@@ -25,6 +25,7 @@ import {
   Archive, DollarSign, RefreshCw, LogOut, LogIn, Clock, Lock, PackageX, History,
 } from 'lucide-react'
 import { ToolHistoryDialog } from '@/components/assets/tool-history-dialog'
+import { AssetPhoto } from '@/components/assets/asset-photo'
 import Link from 'next/link'
 import { PrintLabelsDialog, type LabelAsset } from '@/components/print-labels'
 import { localToday, daysFromLocalToday } from '@/lib/dates'
@@ -1813,9 +1814,7 @@ export default function AssetsPage() {
                   <CardContent className="p-5">
                     <div className="flex items-start justify-between mb-3">
                       <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-lg bg-purple-50 flex items-center justify-center flex-shrink-0">
-                          <Building2 className="w-5 h-5 text-purple-600" />
-                        </div>
+                        <AssetPhoto asset={asset} canEdit={role !== 'viewer'} onChanged={refetch} />
                         <div>
                           <p className="font-semibold text-slate-900 text-sm leading-tight">{asset.name}</p>
                           <p className="text-xs text-slate-400">{asset.asset_tag} · {asset.category?.name ?? '—'}</p>

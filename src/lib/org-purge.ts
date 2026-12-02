@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { removeOrgPhotos } from '@/lib/tool-photos'
 
 /**
  * Permanently remove an organization, everything it owns, and its members'
@@ -41,6 +42,9 @@ export async function purgeOrganization(
     .select('id', { count: 'exact', head: true })
     .eq('id', orgId)
   if (count) return { ok: false, error: 'The organization still exists after the purge' }
+
+  // Its tool photos live in Storage, outside the database purge.
+  await removeOrgPhotos(supabase, orgId).catch(() => {})
 
   for (const m of (members ?? []) as { id: string }[]) {
     // A login that won't delete leaves an account with nothing behind it —
