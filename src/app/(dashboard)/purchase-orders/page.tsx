@@ -17,6 +17,9 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 
+/** 'open' = placed and not fully in (lib/po-status OPEN_PO_STATUSES), as on the dashboard. */
+const PO_FILTERS = ['all', 'open', 'draft', 'pending_approval', 'approved', 'sent', 'partial', 'received', 'cancelled']
+
 const STATUS_CONFIG: Record<string, { label: string; variant: any; icon: React.ReactNode }> = {
   draft:            { label: 'Draft',            variant: 'secondary',   icon: <FileText className="w-3 h-3" /> },
   pending_approval: { label: 'Pending Approval', variant: 'warning',     icon: <Clock className="w-3 h-3" /> },
@@ -384,6 +387,13 @@ export default function PurchaseOrdersPage() {
   const [search, setSearch]             = useState('')
   const [showNew, setShowNew]           = useState(false)
 
+  // /purchase-orders?status=open (the dashboard's link) opens on that filter.
+  useEffect(() => {
+    const st = new URLSearchParams(window.location.search).get('status')
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the URL after mount (no useSearchParams: dead-page bug)
+    if (st && PO_FILTERS.includes(st)) setStatusFilter(st)
+  }, [])
+
   const url = statusFilter === 'all' ? '/api/purchase-orders' : `/api/purchase-orders?status=${statusFilter}`
   const { data, loading, error, refetch } = useApi<{ data: PurchaseOrder[] }>(url)
   const orders = data?.data ?? []
@@ -406,9 +416,9 @@ export default function PurchaseOrdersPage() {
               <Input placeholder="Search PO or vendor…" className="pl-9" value={search} onChange={e => setSearch(e.target.value)} />
             </div>
             <div className="flex flex-wrap gap-1">
-              {['all', 'draft', 'pending_approval', 'approved', 'sent', 'partial', 'received', 'cancelled'].map(s => (
+              {PO_FILTERS.map(s => (
                 <Button key={s} size="sm" variant={statusFilter === s ? 'default' : 'outline'} onClick={() => setStatusFilter(s)} className="text-xs capitalize">
-                  {s === 'all' ? 'All' : STATUS_CONFIG[s]?.label ?? s}
+                  {s === 'all' ? 'All' : s === 'open' ? 'Open (awaiting delivery)' : STATUS_CONFIG[s]?.label ?? s}
                 </Button>
               ))}
             </div>

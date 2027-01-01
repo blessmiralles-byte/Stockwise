@@ -9,6 +9,7 @@ import { movementRefusal } from '@/lib/movement-errors'
 import { selectAll } from '@/lib/fetch-paged'
 import { resolveJobCode } from '@/lib/job-codes'
 import { createNotification } from '@/lib/notify'
+import { belowReorderPoint, type StockLine } from '@/lib/reorder'
 
 /**
  * GET /api/inventory
@@ -30,7 +31,7 @@ export async function GET(req: NextRequest) {
       .from('inventory_balances')
       .select(`
         id, quantity, avg_cost, last_updated,
-        product:products(id, sku, barcode, name, unit_of_measure, cost_method, reorder_point, attributes, track_expiry, needs_review, category:categories(name)),
+        product:products(id, sku, barcode, name, unit_of_measure, cost_method, reorder_point, keep_in_stock, attributes, track_expiry, needs_review, category:categories(name)),
         location:locations(id, name, code)
       `)
       .eq('org_id', auth.orgId)
@@ -43,9 +44,15 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Failed to fetch inventory' }, { status: 500 })
   }
 
-  const filtered = low_stock
-    ? (data ?? []).filter((b: any) => b.quantity <= (b.product?.reorder_point ?? 0))
-    : (data ?? [])
+  // ?low_stock=true: the stock lines of items that are low or out, by the
+  // Reorder page's rule (per item across locations, items kept in stock only).
+  let filtered = data ?? []
+  if (low_stock) {
+    const flagged = new Set(belowReorderPoint(filtered.map((b: any) => ({
+      product_id: b.product?.id, quantity: b.quantity, product: b.product,
+    })) as StockLine[]).map(f => f.product_id))
+    filtered = filtered.filter((b: any) => flagged.has(b.product?.id))
+  }
 
   return NextResponse.json({ data: filtered, count: filtered.length })
 }

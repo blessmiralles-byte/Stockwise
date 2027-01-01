@@ -69,6 +69,14 @@ export function poStatusMove(from: string, to: string, approvalsOn: boolean): Po
   return { ok: false, error: `A purchase order can’t go from ${label(from)} to ${label(to)}.` }
 }
 
+/**
+ * "Open" purchase orders: placed with the vendor and not fully in. The one
+ * meaning for the dashboard, the purchase order list's Open filter and the
+ * Open Purchase Orders report. Drafts and orders awaiting approval haven't
+ * been placed yet, so they aren't open in this sense.
+ */
+export const OPEN_PO_STATUSES = ['approved', 'sent', 'partial'] as const
+
 /** Goods can only come in against an order that has actually been placed. */
 const RECEIVABLE = new Set(['approved', 'sent', 'partial'])
 

@@ -57,6 +57,9 @@ export async function GET(req: NextRequest) {
       product:products(id, sku, name, unit_of_measure, category:categories(name))
     `)
     .eq('org_id', auth.orgId)
+    // Posted only: a draft hasn't moved stock. Counting one put a 99-unit
+    // draft into closing value while the shelf (and the dashboard) said 160.
+    .eq('status', 'posted')
     .gte('created_at', fromDate.toISOString())
     .lte('created_at', toDate.toISOString())
     .in('transaction_type', ['purchase', 'consumption', 'sale', 'adjustment', 'return', 'vendor_return'])
@@ -72,6 +75,7 @@ export async function GET(req: NextRequest) {
     .from('inventory_transactions')
     .select('product_id, quantity, unit_cost, total_cost, transaction_type')
     .eq('org_id', auth.orgId)
+    .eq('status', 'posted')
     .lt('created_at', fromDate.toISOString())
     .order('id')
     .range(pageFrom, pageTo))

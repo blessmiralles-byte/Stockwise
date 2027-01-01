@@ -13,7 +13,7 @@ import { useNow } from '@/lib/use-now'
 import { canIssueToOthers, approvalNeeded } from '@/lib/checkout-rules'
 import { planHasFeature, isToolsPlan } from '@/lib/entitlements'
 import { createNamedLocation } from '@/lib/location-code'
-import { SCHEDULE_KINDS, KIND_LABEL, producesCertificate, type ScheduleKind } from '@/lib/asset-compliance'
+import { SCHEDULE_KINDS, KIND_LABEL, producesCertificate, WARRANTY_WARNING_DAYS, isEndOfLife, type ScheduleKind } from '@/lib/asset-compliance'
 import { usePlan } from '@/lib/use-plan'
 import { toolLimit } from '@/lib/plan-config'
 import { formatDate } from '@/lib/utils'
@@ -1686,15 +1686,18 @@ export default function AssetsPage() {
       (a.name ?? '').toLowerCase().includes(search.toLowerCase()) ||
       (a.asset_tag ?? '').toLowerCase().includes(search.toLowerCase()) ||
       (a.serial_number ?? '').toLowerCase().includes(search.toLowerCase())
-    const matchStatus = statusFilter === 'all' || a.status === statusFilter
+    // "All" is everything still in use — the dashboard's Fixed Assets count.
+    // Retired, sold and disposed ones have their own filters.
+    const matchStatus = statusFilter === 'all' ? !isEndOfLife(a.status) : a.status === statusFilter
     return matchSearch && matchStatus
   })
 
   // Warranty expiry warnings
+  // Same window and same assets as the dashboard's warranty count.
   const expiringWarranties = useMemo(() => assets.filter((a: any) => {
-    if (!a.warranty_expires) return false
+    if (!a.warranty_expires || isEndOfLife(a.status)) return false
     const days = daysFromLocalToday(a.warranty_expires)
-    return days >= 0 && days <= 30
+    return days >= 0 && days <= WARRANTY_WARNING_DAYS
   }), [assets])
 
   return (
@@ -1716,7 +1719,7 @@ export default function AssetsPage() {
           <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-sm">
             <Shield className="w-4 h-4 text-amber-600 flex-shrink-0" />
             <p className="text-amber-800">
-              <strong>{expiringWarranties.length} asset{expiringWarranties.length > 1 ? 's have' : ' has'} warranties expiring within 30 days:</strong>{' '}
+              <strong>{expiringWarranties.length} asset{expiringWarranties.length > 1 ? 's have' : ' has'} warranties expiring within {WARRANTY_WARNING_DAYS} days:</strong>{' '}
               {expiringWarranties.map((a: any) => a.name).join(', ')}
             </p>
           </div>
@@ -1734,7 +1737,7 @@ export default function AssetsPage() {
               />
             </div>
             <div className="flex flex-wrap gap-1">
-              {['all', 'active', 'maintenance', 'inactive', 'retired', 'sold'].map(s => (
+              {['all', 'active', 'maintenance', 'inactive', 'retired', 'sold', 'disposed'].map(s => (
                 <Button
                   key={s}
                   size="sm"
@@ -1742,7 +1745,7 @@ export default function AssetsPage() {
                   onClick={() => setStatusFilter(s)}
                   className="capitalize text-xs"
                 >
-                  {s === 'all' ? 'All' : statusConfig[s]?.label ?? s}
+                  {s === 'all' ? 'All in use' : statusConfig[s]?.label ?? s}
                 </Button>
               ))}
             </div>

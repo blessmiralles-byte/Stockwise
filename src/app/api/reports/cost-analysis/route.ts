@@ -62,6 +62,7 @@ export async function GET(req: NextRequest) {
       cost_center:cost_centers(id, code, name)
     `)
     .eq('org_id', auth.orgId)
+    .eq('status', 'posted')
     .in('transaction_type', JOB_COST_TYPES)
     .gte('created_at', fromDate.toISOString())
     .lte('created_at', toDate.toISOString())

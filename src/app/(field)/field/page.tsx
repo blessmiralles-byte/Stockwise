@@ -66,16 +66,13 @@ export default function FieldHubPage() {
   const { data: txData }        = useApi<{ data: any[] }>('/api/transactions?limit=6')
 
   const profile = profileData
-  const schedules = maintData?.data ?? []
+  // state / days_left are worked out on the server from the company's today
+  // (lib/maintenance-status): a missed job is overdue, as on the dashboard.
+  const schedules = (maintData?.data ?? []).map((s: any) => ({ ...s, status: s.state ?? s.status }))
   const transactions = txData?.data ?? []
 
   const overdue   = schedules.filter((s: any) => s.status === 'overdue')
-  const dueToday  = schedules.filter((s: any) => {
-    if (s.status !== 'scheduled') return false
-    const d = new Date(s.scheduled_date)
-    const t = new Date()
-    return d.toDateString() === t.toDateString()
-  })
+  const dueToday  = schedules.filter((s: any) => s.status === 'scheduled' && s.days_left === 0)
   const urgentCount = overdue.length + dueToday.length
 
   const name = profile?.full_name?.split(' ')[0] || 'there'

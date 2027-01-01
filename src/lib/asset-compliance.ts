@@ -37,6 +37,17 @@ export type CertificateState = 'valid' | 'expiring' | 'expired' | 'none'
 /** Days before expiry that a certificate starts being flagged. */
 export const CERT_WARNING_DAYS = 30
 
+/**
+ * How far ahead a warranty counts as "expiring" — one window for the dashboard
+ * and the Assets page banner (they used to say 60 and 30 days).
+ */
+export const WARRANTY_WARNING_DAYS = 30
+
+/** An asset in one of these has left the business: not counted as a live asset. */
+export const END_OF_LIFE_STATUSES = ['disposed', 'retired', 'sold'] as const
+export const isEndOfLife = (status: string | null | undefined) =>
+  (END_OF_LIFE_STATUSES as readonly string[]).includes(String(status))
+
 // A Date means "this moment on this device" (the browser's own day). Server
 // code passes the company's day as a 'YYYY-MM-DD' string (orgToday).
 function toDay(d: string | Date): string {
@@ -95,6 +106,8 @@ export function assetCompliance(schedules: ScheduleLike[], today: string | Date 
   let overdue = false
   let nextDue: string | null = null
   for (const s of open) {
+    // A reported problem is overdue at once, as everywhere else (lib/maintenance-status).
+    if (s.status === 'overdue') { overdue = true; continue }
     if (!s.scheduled_date) continue
     if (daysBetween(today, s.scheduled_date) < 0) overdue = true
     else if (!nextDue || s.scheduled_date < nextDue) nextDue = s.scheduled_date

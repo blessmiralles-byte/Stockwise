@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import { useApi } from '@/lib/use-api'
 import {
   Wrench, AlertCircle, CheckCircle2, Clock, Calendar,
@@ -234,7 +234,6 @@ function NewTaskSheet({ onClose, onDone }: { onClose: () => void; onDone: () => 
 // ── Page ──────────────────────────────────────────────────────────────────────
 export default function FieldMaintenancePage() {
   const { data, loading, error, refetch } = useApi<{ data: any[] }>('/api/maintenance')
-  const schedules = data?.data ?? []
 
   const [search, setSearch]     = useState('')
   const [filter, setFilter]     = useState<'all' | 'active' | 'completed'>('active')
@@ -242,6 +241,12 @@ export default function FieldMaintenancePage() {
   const [newTask, setNewTask]   = useState(false)
   const [updating, setUpdating] = useState<string | null>(null)
   const [toast, setToast]       = useState('')
+
+  // Where each job stands today (lib/maintenance-status, worked out on the
+  // server): a missed scheduled job is overdue, as on the dashboard.
+  const schedules = useMemo(() => (data?.data ?? [])
+    .map((s: any) => ({ ...s, status: s.state ?? s.status }))
+    .filter((s: any) => s.status !== 'cancelled'), [data])
 
   const filtered = schedules
     .filter(s => {

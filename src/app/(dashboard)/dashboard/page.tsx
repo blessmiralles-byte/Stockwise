@@ -33,17 +33,17 @@ export default function DashboardPage() {
     {
       label: 'Total Items', value: data.total_products,
       icon: Package, color: 'bg-indigo-50 text-indigo-600',
-      change: `${data.low_stock_count} low stock`,
+      change: `${data.low_stock_count} low stock`, href: '/inventory',
     },
     {
       label: 'Inventory Value', value: money(data.total_inventory_value),
       icon: TrendingUp, color: 'bg-green-50 text-green-600',
-      change: `${data.out_of_stock_count} out of stock`,
+      change: `${data.out_of_stock_count} out of stock`, href: '/reports/valuation',
     },
     {
       label: 'Fixed Assets', value: data.total_assets,
       icon: Building2, color: 'bg-purple-50 text-purple-600',
-      change: `${data.assets_in_maintenance} in maintenance`,
+      change: `${data.assets_in_maintenance} in maintenance`, href: '/assets',
     },
     {
       label: 'Low Stock', value: data.low_stock_count,
@@ -56,9 +56,9 @@ export default function DashboardPage() {
   const alerts = data ? [
     data.low_stock_count       > 0 && { icon: ShoppingCart,  color: 'text-amber-700 bg-amber-50', label: `${data.low_stock_count} item${data.low_stock_count !== 1 ? 's' : ''} below reorder point - raise a PO`, href: '/reorder' },
     data.pending_req_count     > 0 && { icon: ClipboardList, color: 'text-indigo-600 bg-indigo-50', label: `${data.pending_req_count} requisition${data.pending_req_count !== 1 ? 's' : ''} pending approval`, href: '/requisitions?status=pending' },
-    data.overdue_maint_count   > 0 && { icon: Wrench,        color: 'text-red-600 bg-red-50',     label: `${data.overdue_maint_count} maintenance task${data.overdue_maint_count !== 1 ? 's' : ''} overdue`,         href: '/maintenance' },
-    data.expiring_warranty_count > 0 && { icon: ShieldAlert, color: 'text-amber-600 bg-amber-50', label: `${data.expiring_warranty_count} warranty${data.expiring_warranty_count !== 1 ? 'ies' : ''} expiring in 60 days`, href: '/assets' },
-    data.open_po_count         > 0 && { icon: ShoppingCart,  color: 'text-slate-600 bg-slate-100',label: `${data.open_po_count} purchase order${data.open_po_count !== 1 ? 's' : ''} open`,               href: '/purchase-orders' },
+    data.overdue_maint_count   > 0 && { icon: Wrench,        color: 'text-red-600 bg-red-50',     label: `${data.overdue_maint_count} maintenance task${data.overdue_maint_count !== 1 ? 's' : ''} overdue`,         href: '/maintenance?status=overdue' },
+    data.expiring_warranty_count > 0 && { icon: ShieldAlert, color: 'text-amber-600 bg-amber-50', label: `${data.expiring_warranty_count} warrant${data.expiring_warranty_count !== 1 ? 'ies' : 'y'} expiring in ${data.warranty_warning_days ?? 30} days`, href: '/assets' },
+    data.open_po_count         > 0 && { icon: ShoppingCart,  color: 'text-slate-600 bg-slate-100',label: `${data.open_po_count} purchase order${data.open_po_count !== 1 ? 's' : ''} awaiting delivery`,  href: '/purchase-orders?status=open' },
   ].filter(Boolean) as { icon: any; color: string; label: string; href: string }[] : []
 
   return (
@@ -253,7 +253,7 @@ export default function DashboardPage() {
               <CardHeader className="pb-3">
                 <div className="flex items-center justify-between">
                   <CardTitle className="text-sm">Upcoming Maintenance</CardTitle>
-                  <Link href="/maintenance">
+                  <Link href={(data?.overdue_maint_count ?? 0) > 0 ? '/maintenance?status=overdue' : '/maintenance'}>
                     <Button variant="ghost" size="sm" className="gap-1 text-indigo-600 text-xs">
                       View all <ArrowUpRight className="w-3 h-3" />
                     </Button>
@@ -315,7 +315,7 @@ export default function DashboardPage() {
                       </Button>
                     </Link>
                   </div>
-                  <CardDescription>Next 60 days</CardDescription>
+                  <CardDescription>Next {data?.warranty_warning_days ?? 30} days</CardDescription>
                 </CardHeader>
                 <CardContent className="pt-0">
                   <div className="space-y-2">

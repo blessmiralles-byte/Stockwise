@@ -4,6 +4,7 @@ import { requireAuth, requireAnyRole } from '@/lib/api-auth'
 import { orgToday } from '@/lib/org-timezone'
 import { createNotification } from '@/lib/notify'
 import { selectAll } from '@/lib/fetch-paged'
+import { OPEN_PO_STATUSES } from '@/lib/po-status'
 
 // GET /api/purchase-orders?status=draft&supplier_id=xxx
 export async function GET(req: NextRequest) {
@@ -29,7 +30,9 @@ export async function GET(req: NextRequest) {
         )
       `)
       .eq('org_id', auth.orgId)
-    if (status) query = query.eq('status', status)
+    // 'open' = placed and not fully in, the dashboard's meaning (lib/po-status).
+    if (status === 'open') query = query.in('status', OPEN_PO_STATUSES as unknown as string[])
+    else if (status) query = query.eq('status', status)
     if (supplierId) query = query.eq('supplier_id', supplierId)
     // "What is waiting on me?" — used by the phone app's task list.
     if (awaitingMe) query = query.eq('current_approver_id', auth.userId).eq('status', 'pending_approval')

@@ -1148,6 +1148,13 @@ export default function RequisitionsPage() {
     setLoading(false)
   }, [statusFilter, typeFilter, mineOnly])
 
+  // /requisitions?status=pending (the dashboard's link) opens on that filter.
+  useEffect(() => {
+    const st = new URLSearchParams(window.location.search).get('status')
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the URL after mount (no useSearchParams: dead-page bug)
+    if (st && STATUS_FILTERS.some(f => f.value === st)) setStatus(st)
+  }, [])
+
   useEffect(() => {
     fetch('/api/user/profile').then(r => r.json()).then(setProfile)
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loads the list when the page opens or a filter changes

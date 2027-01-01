@@ -16,6 +16,7 @@ import {
   ChevronDown, CalendarClock, Layers, ClipboardCheck, Tags,
 } from 'lucide-react'
 import Link from 'next/link'
+import { belowReorderPoint, type StockLine } from '@/lib/reorder'
 import { ReviewItemDialog, type ReviewProduct } from '@/components/inventory/review-item-dialog'
 import { MoveStockDialog } from '@/components/inventory/move-stock-dialog'
 import { ReceiveDeliveryDialog } from '@/components/inventory/receive-delivery-dialog'
@@ -55,7 +56,18 @@ function StockTab() {
   const [filter, setFilter] = useState<'all' | 'low' | 'out' | 'review' | 'transit'>('all')
 
   const { data, loading, error, refetch } = useApi<{ data: any[] }>('/api/inventory')
-  const balances = data?.data ?? []
+  const balances = useMemo(() => data?.data ?? [], [data])
+
+  // Which items are low / out: the Reorder page's rule, per item.
+  const { lowIds, outIds } = useMemo(() => {
+    const flagged = belowReorderPoint(balances.map((b: any) => ({
+      product_id: b.product?.id ?? b.product_id, quantity: b.quantity, product: b.product,
+    })) as StockLine[])
+    return {
+      lowIds: new Set(flagged.filter(f => f.quantity > 0).map(f => f.product_id)),
+      outIds: new Set(flagged.filter(f => f.quantity <= 0).map(f => f.product_id)),
+    }
+  }, [balances])
 
   // Products needing review — sourced from the catalog so items with no stock
   // yet (e.g. added via the field "Add Item" flow) still show up here.
@@ -95,8 +107,10 @@ function StockTab() {
       barcode.includes(search) ||
       attrValues.includes(search.toLowerCase())
 
-    const reorder = b.product?.reorder_point ?? 0
-    const status = b.quantity === 0 ? 'out' : b.quantity <= reorder ? 'low' : 'ok'
+    // Low / out is decided per ITEM across all its locations (lib/reorder), the
+    // same as the dashboard and the Reorder page — not per shelf.
+    const pid = b.product?.id ?? b.product_id
+    const status = outIds.has(pid) ? 'out' : lowIds.has(pid) ? 'low' : 'ok'
     const matchesFilter =
       filter === 'all'    ? true
       : filter === 'review' ? !!b.product?.needs_review
@@ -120,7 +134,7 @@ function StockTab() {
           <div className="flex gap-1">
             {(['all', 'low', 'out'] as const).map(f => (
               <Button key={f} size="sm" variant={filter === f ? 'default' : 'outline'} onClick={() => setFilter(f)}>
-                {f === 'all' ? 'All' : f === 'low' ? 'Low Stock' : 'Out of Stock'}
+                {f === 'all' ? 'All' : f === 'low' ? `Low Stock (${lowIds.size})` : `Out of Stock (${outIds.size})`}
               </Button>
             ))}
             {reviewCount > 0 && (

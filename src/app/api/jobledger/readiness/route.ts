@@ -127,6 +127,7 @@ export async function POST(req: NextRequest) {
       .from('inventory_transactions')
       .select('reference_no, created_at')
       .eq('org_id', org_id)
+      .eq('status', 'posted')
       .eq('transaction_type', 'purchase')
       .gte('created_at', sinceIso)
       .order('created_at', { ascending: false })

@@ -105,6 +105,7 @@ export async function GET(req: NextRequest) {
         to_location:locations!inventory_transactions_to_location_id_fkey(name)
       `)
       .eq('org_id', auth.orgId)
+      .eq('status', 'posted')   // a draft hasn't happened: never journal it
       .in('transaction_type', txTypes)
       .gte('created_at', fromDate.toISOString())
       .lte('created_at', toDate.toISOString())

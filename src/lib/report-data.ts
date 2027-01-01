@@ -105,6 +105,7 @@ export async function loadReceiptDates(
       .select('related_po_id, reference_no, created_at')
       .eq('org_id', orgId)
       .eq('transaction_type', 'purchase')
+      .eq('status', 'posted')   // a draft receipt isn't a delivery
       .gte('created_at', since)
       .order('created_at')
       .order('id')

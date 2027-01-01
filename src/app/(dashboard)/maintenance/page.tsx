@@ -19,11 +19,13 @@ import {
 import { RECURRENCE_PRESETS, describeRecurrence } from '@/lib/maintenance-recurrence'
 import { SCHEDULE_KINDS, KIND_LABEL, producesCertificate, certificateState, isScheduleKind, type ScheduleKind } from '@/lib/asset-compliance'
 import { localToday, daysFromLocalToday } from '@/lib/dates'
+import { monthOf } from '@/lib/maintenance-status'
 
 const statusConfig: Record<string, { label: string; variant: any; icon: any; color: string }> = {
   scheduled: { label: 'Scheduled', variant: 'default',     icon: Clock,        color: 'text-indigo-600 bg-indigo-50' },
   overdue:   { label: 'Overdue',   variant: 'destructive', icon: AlertCircle,  color: 'text-red-600 bg-red-50'       },
   completed: { label: 'Completed', variant: 'success',     icon: CheckCircle2, color: 'text-green-600 bg-green-50'   },
+  cancelled: { label: 'Cancelled', variant: 'secondary',   icon: X,            color: 'text-slate-500 bg-slate-100'  },
 }
 
 // ── Schedule Maintenance Dialog ───────────────────────────────────────────────
@@ -426,17 +428,25 @@ export default function MaintenancePage() {
   // /maintenance?schedule=inspection (from the compliance report) opens the
   // form ready for that kind of check.
   useEffect(() => {
-    const k = new URLSearchParams(window.location.search).get('schedule')
+    const params = new URLSearchParams(window.location.search)
+    const k = params.get('schedule')
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the URL after mount (no useSearchParams: dead-page bug)
     if (isScheduleKind(k)) { setScheduleKind(k); setShowSchedule(true) }
+    // /maintenance?status=overdue (the dashboard's link) opens on that filter.
+    const st = params.get('status')
+    if (st === 'scheduled' || st === 'overdue' || st === 'completed') setStatusFilter(st)
   }, [])
 
-  const { data, loading, error, refetch } = useApi<{ data: any[] }>('/api/maintenance')
+  const { data, loading, error, refetch } = useApi<{ data: any[]; today?: string }>('/api/maintenance')
   const schedules = data?.data ?? []
 
+  // `state` comes from the server (lib/maintenance-status): a scheduled job
+  // whose date has passed is overdue, the same as on the dashboard. The saved
+  // `status` alone said it was still "scheduled".
   const withDays = schedules.map((s: any) => ({
     ...s,
-    daysLeft: daysFromLocalToday(s.scheduled_date),
+    status:   s.state ?? s.status,
+    daysLeft: s.days_left ?? daysFromLocalToday(s.scheduled_date),
   }))
 
   const filtered = withDays.filter((s: any) => {
@@ -448,12 +458,16 @@ export default function MaintenancePage() {
     return matchSearch && matchStatus && matchKind
   })
 
-  const countByStatus = (st: string) => schedules.filter((s: any) => s.status === st).length
+  const countByStatus = (st: string) => withDays.filter((s: any) => s.status === st).length
+  // This month on the company's calendar; completed_date is the day the work was done.
+  const thisMonth = monthOf(data?.today ?? localToday())
+  const completedThisMonth = withDays.filter((s: any) =>
+    s.status === 'completed' && monthOf(s.completed_date ?? s.completed_at) === thisMonth).length
 
   const summaryStats = [
-    { label: 'Scheduled',            count: countByStatus('scheduled'), icon: Clock,        color: 'bg-indigo-50 text-indigo-600' },
-    { label: 'Overdue',              count: countByStatus('overdue'),   icon: AlertCircle,  color: 'bg-red-50 text-red-600'       },
-    { label: 'Completed this month', count: countByStatus('completed'), icon: CheckCircle2, color: 'bg-green-50 text-green-600'   },
+    { label: 'Scheduled',            count: countByStatus('scheduled'), icon: Clock,        color: 'bg-indigo-50 text-indigo-600', filter: 'scheduled' },
+    { label: 'Overdue',              count: countByStatus('overdue'),   icon: AlertCircle,  color: 'bg-red-50 text-red-600',       filter: 'overdue'   },
+    { label: 'Completed this month', count: completedThisMonth,         icon: CheckCircle2, color: 'bg-green-50 text-green-600',   filter: 'completed' },
   ]
 
   return (
@@ -463,7 +477,8 @@ export default function MaintenancePage() {
 
         <div className="grid grid-cols-3 gap-4">
           {summaryStats.map(s => (
-            <Card key={s.label}>
+            <Card key={s.label} onClick={() => setStatusFilter(s.filter)}
+              className={`cursor-pointer transition-shadow hover:shadow-md ${statusFilter === s.filter ? 'ring-2 ring-indigo-500' : ''}`}>
               <CardContent className="p-4">
                 <div className="flex items-center gap-3">
                   <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${s.color}`}>

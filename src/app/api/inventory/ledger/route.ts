@@ -30,6 +30,7 @@ export async function GET(req: NextRequest) {
         to_location:locations!inventory_transactions_to_location_id_fkey(id, name)
       `)
       .eq('org_id', auth.orgId)
+      .eq('status', 'posted')   // drafts don't move stock, so they aren't in its history
       // Deterministic order for paging: time, then id as the tiebreak.
       .order('created_at', { ascending: true })
       .order('id', { ascending: true })

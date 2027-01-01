@@ -21,6 +21,7 @@ export async function POST(req: NextRequest) {
       .from('inventory_transactions')
       .select('product_id, quantity, total_cost, created_at')
       .eq('org_id', auth.orgId)
+      .eq('status', 'posted')
       .in('transaction_type', ['consumption', 'sale'])
       .gte('created_at', since)
       .order('id')

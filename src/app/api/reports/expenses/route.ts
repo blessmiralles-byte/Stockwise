@@ -64,6 +64,7 @@ export async function GET(req: NextRequest) {
       location:locations!from_location_id(id, name)
     `)
     .eq('org_id', auth.orgId)
+    .eq('status', 'posted')
     .in('transaction_type', JOB_COST_TYPES)
     .gte('created_at', fromDate.toISOString())
     .lte('created_at', toDate.toISOString())

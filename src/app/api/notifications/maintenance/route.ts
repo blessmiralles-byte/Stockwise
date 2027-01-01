@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/api-auth'
 import { sendMaintenanceAlert, type MaintenanceAlert } from '@/lib/email'
 import { todayInZone } from '@/lib/dates'
 import { selectAll, selectAllIn } from '@/lib/fetch-paged'
+import { isOverdueMaintenance, daysUntil } from '@/lib/maintenance-status'
 
 /**
  * POST /api/notifications/maintenance
@@ -66,23 +67,27 @@ async function run(scopedOrgId: string | null) {
 
   // Every schedule on the platform (or the caller's company). Unpaged this
   // stopped at 1,000 rows across ALL companies, so most never got alerts.
-  const schedules = (status: string) => selectAll(() => {
-    let q = supabase.from('maintenance_schedules').select(select).eq('status', status)
+  // Every open schedule on the platform (or the caller's company): saved as
+  // 'overdue' (a reported problem) or 'scheduled'. Which scheduled ones are
+  // late is decided per company below, from its own "today". Reading only the
+  // rows saved as 'overdue' meant a job that simply went past its date was
+  // mentioned while it was coming up and never again once it was late.
+  const { rows: open } = await selectAll(() => {
+    let q = supabase.from('maintenance_schedules').select(`${select}, status`).in('status', ['overdue', 'scheduled'])
     if (scopedOrgId) q = q.eq('org_id', scopedOrgId)
     return q.order('id')
   })
-  const [{ rows: overdue }, { rows: upcoming }] = await Promise.all([schedules('overdue'), schedules('scheduled')])
 
   // Days are counted from each company's own "today", not the server's (UTC).
-  const scheduleOrgIds = [...new Set([...overdue, ...upcoming].map((s: any) => s.org_id).filter(Boolean))]
+  const scheduleOrgIds = [...new Set(open.map((s: any) => s.org_id).filter(Boolean))]
   const { rows: zones } = await selectAllIn<{ id: string; timezone: string | null }>(scheduleOrgIds, c =>
     supabase.from('organizations').select('id, timezone').in('id', c).order('id'))
   const todayByOrg = new Map((zones ?? []).map((o: any) => [o.id as string, todayInZone(o.timezone)]))
   const now = new Date()
-  const daysLeftFor = (orgId: string, d: string) => {
-    const today = todayByOrg.get(orgId) ?? todayInZone(null, now)
-    return Math.round((Date.parse(String(d).slice(0, 10) + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000)
-  }
+  const todayFor = (orgId: string) => todayByOrg.get(orgId) ?? todayInZone(null, now)
+  const daysLeftFor = (orgId: string, d: string) => daysUntil(d, todayFor(orgId)) ?? 0
+  const overdue  = open.filter((s: any) => isOverdueMaintenance(s, todayFor(s.org_id)))
+  const upcoming = open.filter((s: any) => !isOverdueMaintenance(s, todayFor(s.org_id)))
 
   const toAlert = (s: any, status: 'overdue' | 'scheduled'): MaintenanceAlert => ({
     asset_name:     s.asset?.name      ?? 'Unknown Asset',

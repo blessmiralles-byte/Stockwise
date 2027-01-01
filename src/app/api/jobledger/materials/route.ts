@@ -42,6 +42,7 @@ export async function GET(req: NextRequest) {
       product:products(id, sku, name, unit_of_measure)
     `)
     .eq('org_id', orgId)
+    .eq('status', 'posted')   // a draft issue isn't a cost on the job yet
     .in('transaction_type', ['consumption', 'return'])
     .eq('job_order_id', jobId)
     .order('created_at', { ascending: true })

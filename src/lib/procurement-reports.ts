@@ -12,6 +12,8 @@
  * day it says.
  */
 
+import { OPEN_PO_STATUSES } from '@/lib/po-status'
+
 const DAY_MS = 86_400_000
 const dayOf = (d: string | Date) =>
   Date.parse((typeof d === 'string' ? d : d.toISOString()).slice(0, 10) + 'T00:00:00Z')
@@ -49,8 +51,8 @@ export interface Receipt { first: string; last: string }
 
 const orderedOn = (po: Po) => po.order_date || po.created_at
 
-/** Statuses of an order that has been placed and isn't finished. */
-const AWAITING = new Set(['approved', 'sent', 'partial'])
+/** Statuses of an order that has been placed and isn't finished (shared with the dashboard). */
+const AWAITING = new Set<string>(OPEN_PO_STATUSES)
 
 // ── Open purchase orders ──────────────────────────────────────────────────────
 

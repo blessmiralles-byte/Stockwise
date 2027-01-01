@@ -7,6 +7,7 @@ import { orgToday } from '@/lib/org-timezone'
 import { isRecurrence } from '@/lib/maintenance-recurrence'
 import { isScheduleKind, producesCertificate } from '@/lib/asset-compliance'
 import { selectAll } from '@/lib/fetch-paged'
+import { maintenanceState, daysUntil, overdueFilter } from '@/lib/maintenance-status'
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth()
@@ -18,6 +19,7 @@ export async function GET(req: NextRequest) {
   const kind     = searchParams.get('kind')      // maintenance | inspection | calibration
 
   const supabase = createServiceClient()
+  const today = await orgToday(auth.orgId)
 
   // Every matching schedule: the list and the Tool Compliance report both read
   // it, and unpaged it stopped at 1,000.
@@ -33,7 +35,11 @@ export async function GET(req: NextRequest) {
         signed_off_by:user_profiles!completed_by(id, full_name, email)
       `)
       .eq('org_id', auth.orgId)
-    if (status)  query = query.eq('status', status)
+    // ?status=overdue means overdue by the shared rule (lib/maintenance-status),
+    // not just the rows saved as 'overdue' — a missed scheduled job is overdue too.
+    if (status === 'overdue')        query = query.or(overdueFilter(today))
+    else if (status === 'scheduled') query = query.eq('status', 'scheduled').gte('scheduled_date', today)
+    else if (status)                 query = query.eq('status', status)
     if (assetId) query = query.eq('asset_id', assetId)
     if (kind)    query = query.eq('kind', kind)
     return query.order('scheduled_date', { ascending: true }).order('id')
@@ -43,7 +49,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Failed to fetch maintenance schedules' }, { status: 500 })
   }
 
-  return NextResponse.json({ data: data ?? [], count: data?.length ?? 0 })
+  // Where each job stands today, so every screen shows the same thing.
+  const rows = (data ?? []).map((s: any) => ({
+    ...s,
+    state:     maintenanceState(s, today),
+    days_left: daysUntil(s.scheduled_date, today),
+  }))
+
+  return NextResponse.json({ data: rows, count: rows.length, today })
 }
 
 // POST /api/maintenance — log a new issue or schedule (any authenticated user can report)
