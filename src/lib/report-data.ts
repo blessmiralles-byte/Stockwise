@@ -26,7 +26,7 @@ export function parseRange(req: NextRequest, defaultDays: number, timeZone: stri
 
 const PO_SELECT = `
   id, po_number, status, created_at, order_date, expected_date,
-  supplier_invoice_no, supplier_invoice_date, supplier_invoice_amount,
+  supplier_invoice_no, supplier_invoice_date, supplier_invoice_amount, settlement_method, settled_to,
   supplier:suppliers(id, name, lead_time_days),
   lines:purchase_order_lines(
     product_id, quantity_ordered, quantity_received, unit_cost,

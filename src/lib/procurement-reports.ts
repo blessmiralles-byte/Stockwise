@@ -13,6 +13,7 @@
  */
 
 import { OPEN_PO_STATUSES } from '@/lib/po-status'
+import { settlementMethodOf, describeSettlement } from '@/lib/settlement'
 
 const DAY_MS = 86_400_000
 const dayOf = (d: string | Date) =>
@@ -44,6 +45,9 @@ export interface Po {
   supplier_invoice_no?: string | null
   supplier_invoice_date?: string | null
   supplier_invoice_amount?: number | null
+  /** How it was settled when it was (lib/settlement); null/'invoice' = vendor invoice. */
+  settlement_method?: string | null
+  settled_to?: string | null
 }
 
 /** When goods for a PO first and last arrived. */
@@ -325,6 +329,10 @@ export interface GrniRow {
   state: GrniState
   /** Days since the goods first arrived (or since the order, if no receipt date is known). */
   age_days: number
+  /** How it was settled, once it was: 'invoice', 'reimbursement', … (null until then). */
+  settlement_method: string | null
+  /** "Vendor invoice INV-9", "Reimbursement to Maria · R-12"; null until settled. */
+  settlement: string | null
 }
 
 export interface GrniSummary {
@@ -364,6 +372,8 @@ export function receivedNotInvoiced(
       invoice_amount: invoice,
       variance, state,
       age_days: Math.max(0, daysBetween(receipts.get(po.id)?.first ?? orderedOn(po), today)),
+      settlement_method: invoice == null ? null : settlementMethodOf(po),
+      settlement: invoice == null ? null : describeSettlement(po),
     })
   }
 

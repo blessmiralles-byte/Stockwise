@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
+import { settlementMethodOf, describeSettlement } from '@/lib/settlement'
 import { dayRangeInZone, isIsoDay } from '@/lib/dates'
 import { getOrgTimeZone } from '@/lib/org-timezone'
 import { selectAll } from '@/lib/fetch-paged'
@@ -258,6 +259,7 @@ export async function GET(req: NextRequest) {
       .from('purchase_orders')
       .select(`
         id, po_number, supplier_invoice_no, supplier_invoice_date, supplier_invoice_amount,
+        settlement_method, settled_to,
         lines:purchase_order_lines(quantity_received, unit_cost)
       `)
       .eq('org_id', orgId)
@@ -267,8 +269,12 @@ export async function GET(req: NextRequest) {
       .order('supplier_invoice_date')
       .limit(limit)
 
-    const invRec = invoiceReceiptPosting()
     for (const p of (matchedPos ?? []) as any[]) {
+      // Vendor invoice → Accounts Payable; reimbursement, card, cash or other
+      // → their own account (lib/settlement, lib/journal-mapping).
+      const method   = settlementMethodOf(p)
+      const invRec   = invoiceReceiptPosting(method)
+      const what     = describeSettlement(p)
       const grn      = ((p.lines ?? []) as any[]).reduce((s, l) => s + l.quantity_received * l.unit_cost, 0)
       const variance = Number(p.supplier_invoice_amount) - grn
 
@@ -281,7 +287,7 @@ export async function GET(req: NextRequest) {
           reference:      p.supplier_invoice_no ?? p.po_number,
           source:         'three_way_match',
           type:           invRec.type,
-          description:    `Vendor invoice ${p.supplier_invoice_no ?? ''} on ${p.po_number} — clear GR/IR to payables`.replace(/\s+/g, ' ').trim(),
+          description:    `${what} on ${p.po_number} — clear GR/IR to ${invRec.credit_account}`,
           debit_account:  invRec.debit_account,
           credit_account: invRec.credit_account,
           amount:         grn,
@@ -289,14 +295,15 @@ export async function GET(req: NextRequest) {
           product_sku:    null,
           product_name:   p.po_number,
           category:       null,
-          notes:          `Goods received ${grn.toFixed(2)}; invoice ${Number(p.supplier_invoice_amount).toFixed(2)}`,
+          notes:          `Goods received ${grn.toFixed(2)}; ${method === 'invoice' ? 'invoice' : 'paid'} ${Number(p.supplier_invoice_amount).toFixed(2)}`,
+          settlement_method: method,
         })
       }
 
       if (!inc('ppv') || Math.abs(variance) <= 0.01) continue   // matched — no variance entry
 
       const over = variance > 0
-      const ppv  = ppvPosting(over)
+      const ppv  = ppvPosting(over, method)
       entries.push({
         id:             `ppv-${p.id}`,
         timestamp:      p.supplier_invoice_date,
@@ -304,7 +311,7 @@ export async function GET(req: NextRequest) {
         reference:      p.supplier_invoice_no ?? p.po_number,
         source:         'three_way_match',
         type:           ppv.type,
-        description:    `Invoice ${p.supplier_invoice_no ?? ''} vs GRN on ${p.po_number} — ${over ? 'over' : 'under'}-invoiced`,
+        description:    `${what} vs goods received on ${p.po_number} — ${over ? 'paid more' : 'paid less'} than received`,
         debit_account:  ppv.debit_account,
         credit_account: ppv.credit_account,
         amount:         Math.abs(variance),

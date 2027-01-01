@@ -224,6 +224,28 @@ let P, V, LOC = {}
     }
     const day = d => new Date(Date.now() + d * 86400_000).toISOString().slice(0, 10)
     const from = day(-1), to = day(1)
+
+    // ── No vendor invoice: reimbursed instead ──────────────────────────────────
+    step('8a. No invoice will come: the order is settled as a reimbursement')
+    {
+      const rni0 = (await call('owner', 'GET', '/api/reports/received-not-invoiced')).b
+      ok(rni0?.data?.some(r => r.id === po.id && r.state === 'not_invoiced'), 'before: the order is waiting for an invoice')
+      const bad = await call('owner', 'POST', `/api/accounting/match/${po.id}`, { method: 'reimbursement', invoice_date: day(0), invoice_amount: 180 })
+      ok(bad.s === 400, `a reimbursement without a name is refused (${bad.s})`)
+      await must('owner', 'POST', `/api/accounting/match/${po.id}`,
+        { method: 'reimbursement', settled_to: 'Flow Staffer', invoice_no: 'R-1', invoice_date: day(0), invoice_amount: 180 }, 'reimbursed 180 to Flow Staffer')
+      const rni = (await call('owner', 'GET', '/api/reports/received-not-invoiced')).b
+      ok(!rni?.data?.some(r => r.id === po.id), 'it leaves "Received, not invoiced"')
+      const all = (await call('owner', 'GET', '/api/reports/received-not-invoiced?all=1')).b?.data?.find(r => r.id === po.id)
+      ok(all?.settlement === 'Reimbursement to Flow Staffer · R-1', `shown as "${all?.settlement}"`)
+      const pay = (await call('owner', 'GET', '/api/accounting/payables')).b?.data?.find(r => r.id === po.id)
+      ok(pay?.settlement_method === 'reimbursement' && pay?.payable_to === 'staff', `payables feed: owed to staff, not the vendor (${pay?.payable_to})`)
+      const jr = (await call('owner', 'GET', `/api/reports/journal?from=${from}&to=${to}`)).b
+      const e = (jr?.data ?? []).find(x => x.product === po.po_number && x.type === 'Reimbursement')
+      ok(e?.credit_account === 'Reimbursements Payable' && e?.debit_account === 'GR/IR Clearing' && Math.round(e?.amount) === 180,
+        `journal: GR/IR → Reimbursements Payable 180 (${e?.debit_account} → ${e?.credit_account} ${e?.amount})`)
+      ok(!(jr?.data ?? []).some(x => x.product === po.po_number && x.credit_account === 'Accounts Payable'), 'nothing raised in Accounts Payable for it')
+    }
     {
       const v = await call('owner', 'GET', `/api/reports/valuation?from=${from}&to=${to}`)
       const s = v.b?.data?.summary

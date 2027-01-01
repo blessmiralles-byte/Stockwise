@@ -43,7 +43,7 @@ export const EXPORT_TABLES: ExportTable[] = [
     columns: ['id', 'name', 'contact_name', 'email', 'phone', 'payment_terms', 'lead_time_days', 'notes', 'created_at'] },
 
   { table: 'purchase_orders', sheet: 'Purchase orders', orderBy: 'created_at',
-    columns: ['id', 'po_number', 'status', 'supplier_id', 'order_date', 'expected_date', 'notes', 'requisition_id', 'submitted_at', 'submitted_by', 'approved_by', 'approved_at', 'supplier_invoice_no', 'supplier_invoice_date', 'supplier_invoice_amount', 'created_by', 'created_at'] },
+    columns: ['id', 'po_number', 'status', 'supplier_id', 'order_date', 'expected_date', 'notes', 'requisition_id', 'submitted_at', 'submitted_by', 'approved_by', 'approved_at', 'supplier_invoice_no', 'supplier_invoice_date', 'supplier_invoice_amount', 'settlement_method', 'settled_to', 'created_by', 'created_at'] },
 
   { table: 'purchase_order_lines', sheet: 'PO lines',
     columns: ['id', 'purchase_order_id', 'product_id', 'quantity_ordered', 'quantity_received', 'unit_cost', 'notes', 'requisition_item_id'] },

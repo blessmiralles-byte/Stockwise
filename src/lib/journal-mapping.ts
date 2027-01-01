@@ -13,6 +13,8 @@
  * goods receipt (a GRNI simplification).
  */
 
+import type { SettlementMethod } from '@/lib/settlement'
+
 /** The chart-of-accounts names used across every posting. */
 export const ACCOUNTS = {
   inventory:                'Inventory Asset',
@@ -35,7 +37,28 @@ export const ACCOUNTS = {
   undepositedFunds:         'Undeposited Funds',
   purchasePriceVariance:    'Purchase Price Variance',
   suspense:                 'Suspense',
+  // Settling a purchase without a vendor invoice (lib/settlement):
+  reimbursementsPayable:    'Reimbursements Payable',   // owed to the person who paid
+  companyCardPayable:       'Company Card Payable',     // cleared when the card bill is paid
+  cash:                     'Cash',                     // petty cash / cash on hand
+  otherPayments:            'Other Payments',           // paid some other way; reclassify in the books
 } as const
+
+/** The account a purchase settlement clears GR/IR into, by how it was paid. */
+const SETTLEMENT_ACCOUNT: Record<SettlementMethod, string> = {
+  invoice:       ACCOUNTS.accountsPayable,
+  reimbursement: ACCOUNTS.reimbursementsPayable,
+  company_card:  ACCOUNTS.companyCardPayable,
+  cash:          ACCOUNTS.cash,
+  other:         ACCOUNTS.otherPayments,
+}
+const SETTLEMENT_TYPE: Record<SettlementMethod, string> = {
+  invoice:       'Invoice Receipt',
+  reimbursement: 'Reimbursement',
+  company_card:  'Company Card Purchase',
+  cash:          'Cash Purchase',
+  other:         'Other Payment',
+}
 
 /** A single balanced posting: one debit account, one credit account. */
 export interface Posting {
@@ -102,15 +125,20 @@ export function assetPurchasePosting(): Posting {
  * goods receipt and books the real payable. Posted at the GOODS-RECEIPT value;
  * any difference to the invoice amount is carried separately by ppvPosting().
  */
-export function invoiceReceiptPosting(): Posting {
-  return { type: 'Invoice Receipt', debit_account: ACCOUNTS.grIrClearing, credit_account: ACCOUNTS.accountsPayable }
+export function invoiceReceiptPosting(method: SettlementMethod = 'invoice'): Posting {
+  return { type: SETTLEMENT_TYPE[method], debit_account: ACCOUNTS.grIrClearing, credit_account: SETTLEMENT_ACCOUNT[method] }
 }
 
-/** Purchase price variance from three-way match (invoice vs GRN). */
-export function ppvPosting(overInvoiced: boolean): Posting {
+/**
+ * Purchase price variance (what was paid vs goods received), booked against
+ * the same account the settlement went to — AP for an invoice, Reimbursements
+ * Payable for a reimbursement, and so on.
+ */
+export function ppvPosting(overInvoiced: boolean, method: SettlementMethod = 'invoice'): Posting {
+  const against = SETTLEMENT_ACCOUNT[method]
   return overInvoiced
-    ? { type: 'Purchase Price Variance', debit_account: ACCOUNTS.purchasePriceVariance, credit_account: ACCOUNTS.accountsPayable }
-    : { type: 'Purchase Price Variance', debit_account: ACCOUNTS.accountsPayable,        credit_account: ACCOUNTS.purchasePriceVariance }
+    ? { type: 'Purchase Price Variance', debit_account: ACCOUNTS.purchasePriceVariance, credit_account: against }
+    : { type: 'Purchase Price Variance', debit_account: against,                        credit_account: ACCOUNTS.purchasePriceVariance }
 }
 
 // ── Fixed-asset disposal ──────────────────────────────────────────────────────
@@ -181,6 +209,10 @@ export function postingReference(): PostingRef[] {
   return [
     { event: purchase.type, trigger: 'Goods received against a purchase (or blind receipt) — accrues to GR/IR, not AP', debit: purchase.debit_account, credit: purchase.credit_account },
     { event: invRec.type,   trigger: 'Vendor invoice recorded against a PO — clears the GR/IR accrual into Accounts Payable', debit: invRec.debit_account, credit: invRec.credit_account },
+    ...(['reimbursement', 'company_card', 'cash', 'other'] as const).map(m => {
+      const p = invoiceReceiptPosting(m)
+      return { event: p.type, trigger: `PO settled without a vendor invoice (${m === 'company_card' ? 'company card' : m === 'other' ? 'paid another way' : m === 'cash' ? 'cash / petty cash' : 'someone paid and is reimbursed'}) — clears the GR/IR accrual`, debit: p.debit_account, credit: p.credit_account }
+    }),
     { event: sale.type,     trigger: 'Item sold — records the cost side (COGS) only',        debit: sale.debit_account,     credit: sale.credit_account },
     { event: consume.type,  trigger: 'Materials issued / consumed',                          debit: consume.debit_account,  credit: consume.credit_account },
     { event: jobRet.type,   trigger: 'Unused material returned from a job — reverses the issue',  debit: jobRet.debit_account,   credit: jobRet.credit_account },
@@ -203,6 +235,7 @@ export const JOURNAL_SCOPE: string[] = [
   'No sales tax / VAT is calculated or accrued anywhere in these entries.',
   'Purchases use a GR/IR clearing account: receiving goods credits GR/IR Clearing, and recording the vendor invoice debits GR/IR Clearing and credits Accounts Payable. The two net to zero, so a residual GR/IR balance is stock received but not yet invoiced.',
   'Because payables are only raised when an invoice is recorded, this feed will not double-count vendor bills you also enter directly in your accounting system.',
+  'A purchase order can be settled without a vendor invoice: reimbursed to the person who paid (Reimbursements Payable), charged to the company card (Company Card Payable), paid from cash (Cash), or another way (Other Payments). These clear GR/IR the same way an invoice does, into that account instead of Accounts Payable.',
   'Every line is a single balanced entry (debit = credit). Amounts are always positive; direction is carried by the accounts.',
 ]
 

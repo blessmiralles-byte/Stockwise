@@ -1,12 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { requireAnyRole } from '@/lib/api-auth'
+import { isSettlementMethod, settlementRefusal, settlementMethodOf, PAYABLE_TO, type SettlementMethod } from '@/lib/settlement'
 
 /**
  * POST /api/accounting/match/[poId]
  *
- * Record a supplier invoice against a purchase order (for three-way match).
- * Body: { invoice_no: string, invoice_date: string, invoice_amount: number }
+ * Record how a purchase order was paid, for three-way match.
+ * Body: { method?, invoice_no, invoice_date, invoice_amount, settled_to? }
+ *
+ *   method        'invoice' (default) | 'reimbursement' | 'company_card' | 'cash' | 'other'
+ *   invoice_no    the vendor's invoice number — or, for the other methods, the
+ *                 receipt number (optional)
+ *   invoice_date  invoice date, or the day it was paid
+ *   invoice_amount
+ *   settled_to    who is reimbursed (reimbursement), which card (company_card),
+ *                 how it was paid (other)
+ *
+ * Not every purchase gets a vendor invoice (lib/settlement): without the other
+ * methods such an order stayed "received, not invoiced" for ever.
  *
  * Restricted to: owner, finance, procurement
  */
@@ -20,30 +32,37 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ poI
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
   }
 
-  const { invoice_no, invoice_date, invoice_amount } = body
-  if (!invoice_no?.trim())    return NextResponse.json({ error: 'invoice_no is required' },    { status: 400 })
-  if (!invoice_date)          return NextResponse.json({ error: 'invoice_date is required' },   { status: 400 })
-  if (invoice_amount == null) return NextResponse.json({ error: 'invoice_amount is required' }, { status: 400 })
+  const method: SettlementMethod = body.method == null ? 'invoice' : body.method
+  if (!isSettlementMethod(method)) return NextResponse.json({ error: 'Choose how this was paid.' }, { status: 400 })
+  const refused = settlementRefusal({
+    method, reference: body.invoice_no, date: body.invoice_date, amount: body.invoice_amount, settledTo: body.settled_to,
+  })
+  if (refused) return NextResponse.json({ error: refused }, { status: 400 })
 
   const supabase = createServiceClient()
 
   const { data, error } = await supabase
     .from('purchase_orders')
     .update({
-      supplier_invoice_no:     invoice_no.trim(),
-      supplier_invoice_date:   invoice_date,
-      supplier_invoice_amount: Number(invoice_amount),
+      supplier_invoice_no:     String(body.invoice_no ?? '').trim() || null,
+      supplier_invoice_date:   body.invoice_date,
+      supplier_invoice_amount: Number(body.invoice_amount),
+      settlement_method:       method,
+      settled_to:              method === 'invoice' || method === 'cash' ? null : (String(body.settled_to ?? '').trim() || null),
     })
     .eq('id', poId)
     .eq('org_id', auth.orgId)
     .select(`
       id, po_number, status,
-      supplier_invoice_no, supplier_invoice_date, supplier_invoice_amount,
+      supplier_invoice_no, supplier_invoice_date, supplier_invoice_amount, settlement_method, settled_to,
       lines:purchase_order_lines(quantity_ordered, quantity_received, unit_cost)
     `)
     .single()
 
   if (error || !data) {
+    if (error && /settlement_method|settled_to/.test(error.message ?? '')) {
+      return NextResponse.json({ error: 'Payment methods other than an invoice aren’t switched on yet. Run scripts/migrate-settlement.sql in Supabase.' }, { status: 503 })
+    }
     return NextResponse.json({ error: 'Purchase order not found' }, { status: 404 })
   }
 
@@ -57,6 +76,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ poI
   return NextResponse.json({
     data: {
       po_number:      po.po_number,
+      method:         settlementMethodOf(po),
+      settled_to:     po.settled_to,
+      payable_to:     PAYABLE_TO[settlementMethodOf(po)],
       invoice_no:     po.supplier_invoice_no,
       invoice_date:   po.supplier_invoice_date,
       invoice_amount: po.supplier_invoice_amount,
@@ -69,7 +91,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ poI
 
 /**
  * DELETE /api/accounting/match/[poId]
- * Remove invoice recording from a PO (e.g. wrong invoice entered).
+ * Remove the recorded invoice / payment from a PO (e.g. entered by mistake).
  */
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ poId: string }> }) {
   const auth = await requireAnyRole('owner', 'finance', 'procurement')
@@ -80,7 +102,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   const { error } = await supabase
     .from('purchase_orders')
-    .update({ supplier_invoice_no: null, supplier_invoice_date: null, supplier_invoice_amount: null })
+    .update({ supplier_invoice_no: null, supplier_invoice_date: null, supplier_invoice_amount: null, settlement_method: null, settled_to: null })
     .eq('id', poId)
     .eq('org_id', auth.orgId)
 

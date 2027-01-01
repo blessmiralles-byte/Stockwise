@@ -6,6 +6,7 @@ import { requireAuth } from '@/lib/api-auth'
 import { apiKeyFromHeader } from '@/lib/api-keys'
 import { authenticateApiKey } from '@/lib/api-keys-server'
 import { selectAll } from '@/lib/fetch-paged'
+import { settlementMethodOf, PAYABLE_TO } from '@/lib/settlement'
 
 /**
  * GET /api/accounting/payables
@@ -63,6 +64,7 @@ export async function GET(req: NextRequest) {
       .select(`
         id, po_number, status, created_at, expected_date, notes,
         supplier_invoice_no, supplier_invoice_date, supplier_invoice_amount,
+        settlement_method, settled_to,
         supplier:suppliers(id, name, email),
         lines:purchase_order_lines(
           id, quantity_ordered, quantity_received, unit_cost,
@@ -119,10 +121,14 @@ export async function GET(req: NextRequest) {
       grn_amount:             totalReceived,
       grn_qty:                qtyReceived,
 
-      // AP invoice
+      // AP invoice — or, when no invoice is coming, how it was paid (lib/settlement).
+      // Only settlement_method 'invoice' is a bill owed to the vendor.
       invoice_no:             po.supplier_invoice_no   ?? null,
       invoice_date:           po.supplier_invoice_date ?? null,
       invoice_amount:         invoiceAmt,
+      settlement_method:      invoiceAmt === null ? null : settlementMethodOf(po),
+      settled_to:             invoiceAmt === null ? null : (po.settled_to ?? null),
+      payable_to:             invoiceAmt === null ? null : PAYABLE_TO[settlementMethodOf(po)],
 
       // Variance
       variance:               invoiceAmt !== null ? invoiceAmt - totalReceived : null,
@@ -165,6 +171,8 @@ export async function GET(req: NextRequest) {
     total_po_value:    filtered.reduce((s, r) => s + r.po_amount, 0),
     total_grn_value:   filtered.reduce((s, r) => s + r.grn_amount, 0),
     total_invoiced:    filtered.reduce((s, r) => s + (r.invoice_amount ?? 0), 0),
+    // Of that, settled without a vendor invoice (reimbursed, card, cash, other).
+    total_paid_otherwise: filtered.reduce((s, r) => s + (r.settlement_method && r.settlement_method !== 'invoice' ? (r.invoice_amount ?? 0) : 0), 0),
     by_status: {
       pending:         filtered.filter(r => r.match_status === 'pending').length,
       no_invoice:      filtered.filter(r => r.match_status === 'no_invoice').length,

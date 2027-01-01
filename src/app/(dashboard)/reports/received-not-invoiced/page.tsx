@@ -8,6 +8,7 @@ import { Stat, StatGrid, TableCard, th, thR, td, tdR, tr } from '@/components/re
 import { useApi } from '@/lib/use-api'
 import { useMoney } from '@/lib/use-currency'
 import type { GrniRow, GrniState } from '@/lib/procurement-reports'
+import { SETTLEMENT_LABEL, settlementMethodOf } from '@/lib/settlement'
 
 const STATE: Record<GrniState, { label: string; tone: string }> = {
   not_invoiced:   { label: 'No invoice yet',  tone: 'bg-amber-50 text-amber-700' },
@@ -27,8 +28,9 @@ export default function ReceivedNotInvoicedReport() {
   const buildSheets = () => [{
     name: 'Received not invoiced',
     rows: [
-      ['PO', 'Vendor', 'Status', 'Goods received', 'Invoice no', 'Invoice amount', 'Variance', 'Days since receipt'],
-      ...rows.map(r => [r.po_number, r.vendor, STATE[r.state].label, r.received_value, r.invoice_no ?? '', r.invoice_amount ?? '', r.variance ?? '', r.age_days]),
+      ['PO', 'Vendor', 'Status', 'Goods received', 'Settled by', 'Invoice / receipt no', 'Amount', 'Variance', 'Days since receipt'],
+      ...rows.map(r => [r.po_number, r.vendor, STATE[r.state].label, r.received_value,
+        r.settlement_method ? SETTLEMENT_LABEL[settlementMethodOf(r)] : '', r.invoice_no ?? '', r.invoice_amount ?? '', r.variance ?? '', r.age_days]),
     ],
     notes: [`Received not invoiced — accrual ${s.accrual ?? 0}, net invoice variance ${s.variance ?? 0}`],
   }]
@@ -59,7 +61,7 @@ export default function ReceivedNotInvoicedReport() {
             <thead>
               <tr className="border-b border-slate-100">
                 <th className={th}>PO</th><th className={th}>Vendor</th><th className={thR}>Goods received</th>
-                <th className={thR}>Invoice</th><th className={thR}>Variance</th><th className={thR}>Age</th><th className={th}>Status</th>
+                <th className={thR}>Invoice / paid</th><th className={thR}>Variance</th><th className={thR}>Age</th><th className={th}>Status</th>
               </tr>
             </thead>
             <tbody>
@@ -72,7 +74,7 @@ export default function ReceivedNotInvoicedReport() {
                   <td className={`${tdR} font-semibold text-slate-900`}>{money(r.received_value)}</td>
                   <td className={tdR}>
                     {r.invoice_amount == null ? <span className="text-slate-300">—</span> : money(r.invoice_amount)}
-                    {r.invoice_no && <p className="text-xs text-slate-400">{r.invoice_no}</p>}
+                    {r.settlement && <p className="text-xs text-slate-400">{r.settlement}</p>}
                   </td>
                   <td className={tdR}>
                     {r.variance == null || r.state === 'matched' ? <span className="text-slate-300">—</span> : (
@@ -93,7 +95,9 @@ export default function ReceivedNotInvoicedReport() {
 
         <p className="text-xs text-slate-400">
           Goods received are valued at purchase order prices. &quot;To accrue&quot; is what has arrived with no vendor invoice
-          recorded — the balance of GR/IR Clearing to book at period end. Covers orders from the last two years.
+          recorded — the balance of GR/IR Clearing to book at period end. An order paid without an invoice (reimbursed,
+          company card, cash) is settled from its purchase order&apos;s Three-Way Match panel and leaves this list.
+          Covers orders from the last two years.
         </p>
       </div>
     </div>
