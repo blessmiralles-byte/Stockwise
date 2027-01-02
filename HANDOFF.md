@@ -558,6 +558,14 @@ previews), and reports read posted movements only (tests/posted-only.test.ts gua
 `node scripts/test-alignment.js <url>` checks dashboard = linked page = report for every figure (25/25 local
 and live). Run it after touching any report.
 
+## Settling a PO without a vendor invoice — DONE 2027-01-02 (`68b2e48`)
+
+PO Three-Way Match → "How was this paid?": Vendor invoice, Reimbursement (to whom), Company card, Cash /
+petty cash, Other. lib/settlement; migration `scripts/migrate-settlement.sql` run by the owner. Journals clear
+GR/IR to AP / Reimbursements Payable / Company Card Payable / Cash / Other Payments; payables feed carries
+`payable_to`; settled orders leave Received, Not Invoiced. test-flow step 8a checks it (live: pass).
+Open question for the owner: purchases made with NO purchase order still credit GR/IR with nothing to clear it.
+
 ## Owner-only checklist before launch
 
 - [ ] Lemon Squeezy switched to live, with live variant ids in Vercel
