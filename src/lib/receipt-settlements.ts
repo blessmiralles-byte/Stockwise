@@ -100,7 +100,9 @@ export async function loadUnlinkedReceipts(
       settlement: byTx.get(t.id) ?? null,
     }
   })
-  return { rows, truncated: txRes.truncated, error: null, settlementsReady: !sErr }
+  // A receipt at no cost put nothing into GR/IR, so there is nothing to clear:
+  // listing it as "waiting" would only be clutter (unless someone settled it anyway).
+  return { rows: rows.filter(r => r.value > 0 || r.settlement), truncated: txRes.truncated, error: null, settlementsReady: !sErr }
 }
 
 export interface SettledReceipt {

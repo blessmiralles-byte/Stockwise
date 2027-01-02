@@ -564,7 +564,15 @@ PO Three-Way Match → "How was this paid?": Vendor invoice, Reimbursement (to w
 petty cash, Other. lib/settlement; migration `scripts/migrate-settlement.sql` run by the owner. Journals clear
 GR/IR to AP / Reimbursements Payable / Company Card Payable / Cash / Other Payments; payables feed carries
 `payable_to`; settled orders leave Received, Not Invoiced. test-flow step 8a checks it (live: pass).
-Open question for the owner: purchases made with NO purchase order still credit GR/IR with nothing to clear it.
+
+## Settling goods received WITHOUT a PO; opening stock to equity — DONE 2027-01-02 (`85e52b5`)
+
+Received, Not Invoiced → "Receipts without a purchase order" → Record invoice or payment (same choices, shared
+components/purchasing/settlement-form). Table `receipt_settlements` (server-only, migration run by the owner);
+POST/DELETE /api/accounting/receipts/[txId]. Journals clear each settled receipt's GR/IR; summary.accrual =
+whole GR/IR balance; payables feed has a `receipts` list. Opening stock (reference "Opening stock" /
+"SAMPLE-OPENING") posts to Opening Balance Equity and is never listed; zero-value receipts aren't listed.
+test-flow step 9 checks it (live: pass).
 
 ## Owner-only checklist before launch
 
