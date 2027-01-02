@@ -14,6 +14,7 @@ import { SettlementForm, type SettlementValues } from '@/components/purchasing/s
 import { formatDate } from '@/lib/utils'
 
 type ReceiptRow = UnlinkedReceipt & { settlement_text: string | null }
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 const STATE: Record<GrniState, { label: string; tone: string }> = {
   not_invoiced:   { label: 'No invoice yet',  tone: 'bg-amber-50 text-amber-700' },
@@ -71,7 +72,7 @@ export default function ReceivedNotInvoicedReport() {
       <div className="p-6 space-y-4 max-w-6xl">
         <StatGrid>
           <Stat label="To accrue" value={money(s.accrual ?? 0)} tone="amber"
-            hint={`${s.not_invoiced ?? 0} orders + ${s.receipts_waiting ?? 0} receipts without a PO, not yet invoiced or paid`} />
+            hint={`${plural(s.not_invoiced ?? 0, 'order')} + ${plural(s.receipts_waiting ?? 0, 'receipt')} without a PO, not yet invoiced or paid`} />
           <Stat label="Billed too much" value={s.over_invoiced ?? 0} tone={s.over_invoiced ? 'red' : 'slate'} />
           <Stat label="Billed too little" value={s.under_invoiced ?? 0} />
           <Stat label="Net invoice variance" value={money(s.variance ?? 0)} hint="Invoices against goods received" />
@@ -87,7 +88,7 @@ export default function ReceivedNotInvoicedReport() {
         </div>
 
         <TableCard loading={loading} error={error} isEmpty={rows.length === 0} truncated={data?.truncated}
-          empty="Every receipt has a matching invoice. Nothing to accrue.">
+          empty="Every purchase order received has its invoice or payment recorded.">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-100">
