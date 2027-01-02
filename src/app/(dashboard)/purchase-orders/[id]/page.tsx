@@ -15,10 +15,8 @@ import { formatDate, receivableCap } from '@/lib/utils'
 import { PurchaseOrder, Location } from '@/types'
 import { ArrowLeft, Truck, CheckCircle2, Send, X, FileText, AlertTriangle, Scale, Loader2, Plus, Trash2, Download, PackagePlus } from 'lucide-react'
 import Link from 'next/link'
-import {
-  SETTLEMENT_METHODS, SETTLEMENT_LABEL, SETTLEMENT_FIELDS, settlementMethodOf, settlementRefusal, describeSettlement,
-  type SettlementMethod,
-} from '@/lib/settlement'
+import { SETTLEMENT_LABEL, settlementMethodOf, describeSettlement } from '@/lib/settlement'
+import { SettlementForm, type SettlementValues } from '@/components/purchasing/settlement-form'
 
 const STATUS_CFG: Record<string, { label: string; variant: any }> = {
   draft:             { label: 'Draft',              variant: 'secondary'   },
@@ -763,14 +761,6 @@ function ThreeWayMatch({ po, onUpdated }: { po: any; onUpdated: () => void }) {
   const isInvoice   = invoiceAmt === null || savedMethod === 'invoice'
 
   const [editing,     setEditing]     = useState(false)
-  const [method,      setMethod]      = useState<SettlementMethod>(savedMethod)
-  const [invNo,       setInvNo]       = useState(po.supplier_invoice_no     ?? '')
-  const [invDate,     setInvDate]     = useState(po.supplier_invoice_date   ?? '')
-  const [invAmt,      setInvAmt]      = useState(String(po.supplier_invoice_amount ?? ''))
-  const [settledTo,   setSettledTo]   = useState(po.settled_to ?? '')
-  const [saving,      setSaving]      = useState(false)
-  const [saveErr,     setSaveErr]     = useState('')
-  const fields = SETTLEMENT_FIELDS[method]
 
   const variance  = invoiceAmt !== null ? invoiceAmt - grnValue : null
   const matched   = variance !== null && Math.abs(variance) <= 0.01
@@ -791,34 +781,24 @@ function ThreeWayMatch({ po, onUpdated }: { po: any; onUpdated: () => void }) {
                    : noInvoice ? 'Awaiting invoice'
                    :             'Awaiting GRN'
 
-  const save = async () => {
-    const refused = settlementRefusal({ method, reference: invNo, date: invDate, amount: invAmt, settledTo })
-    if (refused) { setSaveErr(refused); return }
-    setSaving(true); setSaveErr('')
+  const save = async (v: SettlementValues): Promise<string | null> => {
     const res  = await fetch(`/api/accounting/match/${po.id}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        method, invoice_no: invNo.trim(), invoice_date: invDate, invoice_amount: Number(invAmt),
-        settled_to: settledTo.trim() || null,
+        method: v.method, invoice_no: v.reference.trim(), invoice_date: v.date, invoice_amount: Number(v.amount),
+        settled_to: v.settledTo.trim() || null,
       }),
     })
     const json = await res.json()
-    setSaving(false)
-    if (!res.ok) { setSaveErr(json.error ?? 'Failed'); return }
+    if (!res.ok) return json.error ?? 'Failed'
     setEditing(false); onUpdated()
+    return null
   }
 
   const clear = async () => {
     await fetch(`/api/accounting/match/${po.id}`, { method: 'DELETE' })
-    setInvNo(''); setInvDate(''); setInvAmt(''); setSettledTo(''); setMethod('invoice'); onUpdated()
-  }
-
-  // Paying without an invoice usually happens once the goods are in, for what
-  // arrived: start the amount at the received value.
-  const pickMethod = (m: SettlementMethod) => {
-    setMethod(m); setSaveErr('')
-    if (m !== 'invoice' && !invAmt && grnValue > 0) setInvAmt(String(Math.round(grnValue * 100) / 100))
+    onUpdated()
   }
 
   return (
@@ -870,58 +850,19 @@ function ThreeWayMatch({ po, onUpdated }: { po: any; onUpdated: () => void }) {
 
         {/* Invoice recording */}
         {editing ? (
-          <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-slate-50">
-            <div>
-              <p className="text-xs font-semibold text-slate-700 mb-2">How was this paid?</p>
-              <div className="flex flex-wrap gap-1.5">
-                {SETTLEMENT_METHODS.map(m => (
-                  <button key={m} type="button" onClick={() => pickMethod(m)}
-                    className={`text-xs px-3 py-1.5 rounded-lg border font-medium transition-colors ${
-                      method === m ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'}`}>
-                    {SETTLEMENT_LABEL[m]}
-                  </button>
-                ))}
-              </div>
-              {method !== 'invoice' && (
-                <p className="text-xs text-slate-500 mt-2">
-                  No vendor invoice will come for this order. It leaves &quot;Received, not invoiced&quot; and
-                  {method === 'reimbursement' ? ' is booked as owed to the person who paid (Reimbursements Payable).'
-                    : method === 'company_card' ? ' is booked to Company Card Payable, cleared when the card bill is paid.'
-                    : method === 'cash' ? ' is booked as paid from Cash.'
-                    : ' is booked to Other Payments for your accountant to reclassify.'}
-                </p>
-              )}
-            </div>
-            {fields.settledTo && (
-              <div>
-                <label className="text-xs font-medium text-slate-500 block mb-1">{fields.settledTo}</label>
-                <Input value={settledTo} onChange={e => setSettledTo(e.target.value)} autoFocus
-                  placeholder={method === 'reimbursement' ? 'Who paid — e.g. Maria Santos' : method === 'company_card' ? 'e.g. Visa •••• 4421' : 'e.g. Bank transfer from the owner'} />
-              </div>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="text-xs font-medium text-slate-500 block mb-1">{fields.reference}</label>
-                <Input value={invNo} onChange={e => setInvNo(e.target.value)} placeholder={method === 'invoice' ? 'INV-2026-001' : 'Receipt no.'} autoFocus={!fields.settledTo} />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-slate-500 block mb-1">{fields.date}</label>
-                <Input type="date" value={invDate} onChange={e => setInvDate(e.target.value)} />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-slate-500 block mb-1">{fields.amount}</label>
-                <Input type="number" min="0" step="0.01" value={invAmt} onChange={e => setInvAmt(e.target.value)} placeholder="0.00" />
-              </div>
-            </div>
-            {saveErr && <p className="text-xs text-red-600">{saveErr}</p>}
-            <div className="flex gap-2 justify-end">
-              <Button variant="outline" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
-              <Button size="sm" onClick={save} disabled={saving} className="gap-1.5">
-                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                {method === 'invoice' ? 'Save Invoice' : 'Save Payment'}
-              </Button>
-            </div>
-          </div>
+          <SettlementForm
+            receivedValue={grnValue}
+            initial={{
+              method: savedMethod,
+              reference: po.supplier_invoice_no ?? '',
+              date: po.supplier_invoice_date ?? '',
+              amount: po.supplier_invoice_amount != null ? String(po.supplier_invoice_amount) : '',
+              settledTo: po.settled_to ?? '',
+            }}
+            invoiceNote={'The vendor\u2019s bill: matched against goods received, then booked to Accounts Payable.'}
+            onSave={save}
+            onCancel={() => setEditing(false)}
+          />
         ) : (
           <div className="flex gap-2">
             <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setEditing(true)}>

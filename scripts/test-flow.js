@@ -276,6 +276,48 @@ let P, V, LOC = {}
       ok(row?.returns === 1 && row?.returned_value === 20, `vendor shows 1 return worth 20 (${row?.returns}, ${row?.returned_value})`)
       ok(row?.return_rate_pct === 10, `return rate 20 of 200 delivered = 10% (${row?.return_rate_pct})`)
     }
+
+    // ── Goods received with NO purchase order ──────────────────────────────────
+    // Last, so the stock and report totals checked above are unaffected.
+    step('9. A store purchase with no PO, settled as cash; opening stock needs nothing')
+    {
+      const store = await must('owner', 'POST', '/api/inventory',
+        { transaction_type: 'purchase', product_id: P, quantity: 2, unit_cost: 15, to_location_id: LOC.Site, reference_no: 'STORE-1' }, 'store run: 2 @ 15 into Site, no PO')
+      const opening = await must('owner', 'POST', '/api/inventory',
+        { transaction_type: 'purchase', product_id: P, quantity: 1, unit_cost: 9, to_location_id: LOC.Site, reference_no: 'Opening stock' }, 'opening stock: 1 @ 9')
+      const storeId = store.transaction_id, openingId = opening.transaction_id
+      ok(!!storeId && !!openingId, 'the movements return their ids')
+
+      const r0 = (await call('owner', 'GET', '/api/reports/received-not-invoiced')).b
+      const waiting = (r0?.receipts ?? []).find(r => r.id === storeId)
+      ok(waiting && !waiting.settlement && waiting.value === 30, `listed under receipts without a PO, waiting, value 30 (${waiting?.value})`)
+      ok(!(r0?.receipts ?? []).some(r => r.id === openingId), 'opening stock is not listed: nothing is owed')
+      const accrualBefore = r0?.summary?.accrual
+
+      const onOpening = await call('owner', 'POST', `/api/accounting/receipts/${openingId}`, { method: 'cash', date: day(0), amount: 9 })
+      ok(onOpening.s === 409, `settling opening stock is refused (${onOpening.s})`)
+      const noDate = await call('owner', 'POST', `/api/accounting/receipts/${storeId}`, { method: 'cash', amount: 30 })
+      ok(noDate.s === 400, `a payment without a date is refused (${noDate.s})`)
+      const paid = await must('owner', 'POST', `/api/accounting/receipts/${storeId}`,
+        { method: 'cash', reference: 'RCPT-77', date: day(0), amount: 31 }, 'paid 31 in cash (1 more than received)')
+      ok(paid.data?.variance === 1, `variance 1 (${paid.data?.variance})`)
+
+      const r1 = (await call('owner', 'GET', '/api/reports/received-not-invoiced')).b
+      ok(!(r1?.receipts ?? []).some(r => r.id === storeId), 'it leaves the list')
+      ok(Math.round((accrualBefore - r1?.summary?.accrual) * 100) / 100 === 30, `the accrual drops by 30 (${accrualBefore} → ${r1?.summary?.accrual})`)
+
+      const jr = (await call('owner', 'GET', `/api/reports/journal?from=${from}&to=${to}`)).b
+      const cash = (jr?.data ?? []).find(x => x.reference === 'RCPT-77' && x.type === 'Cash Purchase')
+      ok(cash?.debit_account === 'GR/IR Clearing' && cash?.credit_account === 'Cash' && cash?.amount === 30, `journal: GR/IR → Cash 30 (${cash?.debit_account} → ${cash?.credit_account} ${cash?.amount})`)
+      const ppv = (jr?.data ?? []).find(x => x.reference === 'RCPT-77' && x.type === 'Purchase Price Variance')
+      ok(ppv?.credit_account === 'Cash' && ppv?.amount === 1, `the extra 1 is a price variance against Cash (${ppv?.amount})`)
+      const op = (jr?.data ?? []).find(x => x.type === 'Opening Stock')
+      ok(op?.credit_account === 'Opening Balance Equity' && op?.amount === 9, `opening stock → Opening Balance Equity 9 (${op?.credit_account} ${op?.amount})`)
+      ok(Math.round(jr?.total_debit * 100) === Math.round(jr?.total_credit * 100), `journal still balances (${jr?.total_debit} / ${jr?.total_credit})`)
+      const pay = (await call('owner', 'GET', '/api/accounting/payables')).b
+      const pr = (pay?.receipts ?? []).find(r => r.transaction_id === storeId)
+      ok(pr?.settlement_method === 'cash' && pr?.payable_to === 'none', `payables feed: paid in cash, nothing owed (${pr?.payable_to})`)
+    }
   } catch (e) {
     console.log('\nERROR', e.message); fails++
   } finally {

@@ -14,6 +14,7 @@
  */
 
 import type { SettlementMethod } from '@/lib/settlement'
+import { isOpeningStock } from '@/lib/opening-stock'
 
 /** The chart-of-accounts names used across every posting. */
 export const ACCOUNTS = {
@@ -42,6 +43,8 @@ export const ACCOUNTS = {
   companyCardPayable:       'Company Card Payable',     // cleared when the card bill is paid
   cash:                     'Cash',                     // petty cash / cash on hand
   otherPayments:            'Other Payments',           // paid some other way; reclassify in the books
+  // Stock a company already had when it started using Stocked: nobody is owed for it.
+  openingBalanceEquity:     'Opening Balance Equity',
 } as const
 
 /** The account a purchase settlement clears GR/IR into, by how it was paid. */
@@ -78,9 +81,16 @@ export function inventoryPosting(tx: {
   quantity:         number
   from_location?:   { name?: string | null } | null
   to_location?:     { name?: string | null } | null
+  reference_no?:    string | null
 }): Posting {
   switch (tx.transaction_type) {
     case 'purchase':
+      // Opening stock is recorded as a purchase, but it was never bought
+      // through Stocked and no invoice will come: it belongs in equity. In
+      // GR/IR it sat for ever as "received, not invoiced".
+      if (isOpeningStock(tx)) {
+        return { type: 'Opening Stock', debit_account: ACCOUNTS.inventory, credit_account: ACCOUNTS.openingBalanceEquity }
+      }
       // Goods receipt accrues to GR/IR, not straight to AP — the invoice
       // receipt (below) is what moves it to Accounts Payable.
       return { type: 'Purchase', debit_account: ACCOUNTS.inventory, credit_account: ACCOUNTS.grIrClearing }
@@ -208,6 +218,10 @@ export function postingReference(): PostingRef[] {
 
   return [
     { event: purchase.type, trigger: 'Goods received against a purchase (or blind receipt) — accrues to GR/IR, not AP', debit: purchase.debit_account, credit: purchase.credit_account },
+    (() => {
+      const o = inventoryPosting({ transaction_type: 'purchase', quantity: 1, reference_no: 'Opening stock' })
+      return { event: o.type, trigger: 'Opening stock recorded (stock the company already had) — nobody is owed for it', debit: o.debit_account, credit: o.credit_account }
+    })(),
     { event: invRec.type,   trigger: 'Vendor invoice recorded against a PO — clears the GR/IR accrual into Accounts Payable', debit: invRec.debit_account, credit: invRec.credit_account },
     ...(['reimbursement', 'company_card', 'cash', 'other'] as const).map(m => {
       const p = invoiceReceiptPosting(m)
@@ -236,6 +250,8 @@ export const JOURNAL_SCOPE: string[] = [
   'Purchases use a GR/IR clearing account: receiving goods credits GR/IR Clearing, and recording the vendor invoice debits GR/IR Clearing and credits Accounts Payable. The two net to zero, so a residual GR/IR balance is stock received but not yet invoiced.',
   'Because payables are only raised when an invoice is recorded, this feed will not double-count vendor bills you also enter directly in your accounting system.',
   'A purchase order can be settled without a vendor invoice: reimbursed to the person who paid (Reimbursements Payable), charged to the company card (Company Card Payable), paid from cash (Cash), or another way (Other Payments). These clear GR/IR the same way an invoice does, into that account instead of Accounts Payable.',
+  'Goods received without a purchase order are settled the same ways from the Received, Not Invoiced report; until then they stay in GR/IR.',
+  'Opening stock (reference "Opening stock") is credited to Opening Balance Equity, not GR/IR: nobody is owed for it.',
   'Every line is a single balanced entry (debit = credit). Amounts are always positive; direction is carried by the accounts.',
 ]
 

@@ -5,6 +5,7 @@ import { dayRangeInZone, isIsoDay } from '@/lib/dates'
 import { getOrgTimeZone } from '@/lib/org-timezone'
 import { selectAll } from '@/lib/fetch-paged'
 import { settlementMethodOf, describeSettlement } from '@/lib/settlement'
+import { loadSettledReceipts } from '@/lib/receipt-settlements'
 import {
   inventoryPosting, depreciationPosting, assetPurchasePosting,
   invoiceReceiptPosting, ppvPosting, computeDisposal, disposalLegs, JOURNAL_SCOPE,
@@ -325,6 +326,36 @@ export async function GET(req: NextRequest) {
         product:        p.po_number,
         category:       '',
         notes:          `Invoice ${Number(p.supplier_invoice_amount).toFixed(2)} vs received ${grn.toFixed(2)}`,
+      })
+    }
+
+    // Goods received with no purchase order, settled afterwards (lib/receipt-settlements).
+    for (const r of await loadSettledReceipts(supabase, auth.orgId, from, to)) {
+      const posting = invoiceReceiptPosting(r.method)
+      if (include('invoice_receipt') && r.received > 0) {
+        entries.push({
+          date: r.date, reference: r.reference, type: posting.type,
+          description:    `${r.description} for goods received without a PO — clear GR/IR to ${posting.credit_account}`,
+          debit_account:  posting.debit_account,
+          credit_account: posting.credit_account,
+          amount:         r.received,
+          product:        r.product_name ?? '',
+          category:       '',
+          notes:          `Received ${r.received.toFixed(2)}; paid ${r.paid.toFixed(2)}`,
+        })
+      }
+      const diff = Math.round((r.paid - r.received) * 100) / 100
+      if (!include('ppv') || Math.abs(diff) <= 0.01) continue
+      const ppv = ppvPosting(diff > 0, r.method)
+      entries.push({
+        date: r.date, reference: r.reference, type: ppv.type,
+        description:    `${r.description} vs goods received without a PO — ${diff > 0 ? 'paid more' : 'paid less'} than received`,
+        debit_account:  ppv.debit_account,
+        credit_account: ppv.credit_account,
+        amount:         Math.abs(diff),
+        product:        r.product_name ?? '',
+        category:       '',
+        notes:          `Paid ${r.paid.toFixed(2)} vs received ${r.received.toFixed(2)}`,
       })
     }
   }

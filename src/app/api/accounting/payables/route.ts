@@ -7,6 +7,7 @@ import { apiKeyFromHeader } from '@/lib/api-keys'
 import { authenticateApiKey } from '@/lib/api-keys-server'
 import { selectAll } from '@/lib/fetch-paged'
 import { settlementMethodOf, PAYABLE_TO } from '@/lib/settlement'
+import { loadUnlinkedReceipts } from '@/lib/receipt-settlements'
 
 /**
  * GET /api/accounting/payables
@@ -182,5 +183,29 @@ export async function GET(req: NextRequest) {
     },
   }
 
-  return NextResponse.json({ data: filtered, summary }, { headers: { 'Cache-Control': 'no-store' } })
+  // Goods received with NO purchase order (lib/receipt-settlements), listed
+  // apart so integrations reading `data` as purchase orders are unaffected.
+  // payable_to says whether it's a vendor bill, owed to staff, on the card, or paid.
+  const since = isIsoDay(from) ? dayRangeInZone(from, from, tz).fromTs : new Date(Date.now() - 730 * 86_400_000).toISOString()
+  const { rows: unlinked } = await loadUnlinkedReceipts(supabase, orgId!, since)
+  const receipts = unlinked
+    .filter(r => !isIsoDay(to) || r.created_at <= dayRangeInZone(to, to, tz).toTs)
+    .map(r => ({
+      transaction_id:    r.id,
+      received_at:       r.created_at,
+      reference:         r.reference_no,
+      product_sku:       r.product?.sku ?? null,
+      product_name:      r.product?.name ?? null,
+      quantity:          r.quantity,
+      received_value:    r.value,
+      settlement_method: r.settlement?.method ?? null,
+      settled_to:        r.settlement?.settled_to ?? null,
+      settled_on:        r.settlement?.settled_on ?? null,
+      settled_amount:    r.settlement?.amount ?? null,
+      settlement_reference: r.settlement?.reference ?? null,
+      payable_to:        r.settlement ? PAYABLE_TO[r.settlement.method] : null,
+      match_status:      r.settlement ? 'settled' : 'no_invoice',
+    }))
+
+  return NextResponse.json({ data: filtered, receipts, summary }, { headers: { 'Cache-Control': 'no-store' } })
 }
